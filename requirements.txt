@@ -1,5 +1,6 @@
-# Giao diện Desktop + FFmpeg tích hợp + HTTPS (chạy CLI cơ bản chỉ cần Python 3.11+)
+# Giao diện Desktop + Chrome Muse (Selenium) + FFmpeg tích hợp + HTTPS
 PySide6>=6.6,<7
 pillow>=10
 certifi>=2024.2.2
 imageio-ffmpeg>=0.5
+selenium>=4.27,<5

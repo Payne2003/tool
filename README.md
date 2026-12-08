@@ -1,6 +1,6 @@
 # HanaFlow Studio — Công cụ Quảng bá Ngách & Chạy CLI
 
-Phiên bản tinh gọn được clone từ lõi chạy **Claude Code / Codex CLI + Workflow & Skill** của `hanamedia`, thiết kế lại hoàn toàn giao diện theo phong cách tối giản hiện đại (thanh điều hướng ngang trên cùng, hỗ trợ Sáng/Tối), loại bỏ các phần nặng (Proxy, License, Voice, Narration, Selenium...) và đưa **không gian quảng bá sản phẩm / ngách mới** lên ngay màn hình chính.
+Phiên bản tinh gọn phát triển từ lõi chạy **Claude Code / Codex CLI + Workflow & Skill** của `hanamedia`, thiết kế lại hoàn toàn giao diện theo phong cách tối giản hiện đại (thanh điều hướng ngang trên cùng, hỗ trợ Sáng/Tối), kết hợp **Quảng bá Ngách**, **Xưởng Làm Phim AI 3 cột**, **Tài khoản Muse Chrome kèm Proxy riêng từng nick**, **Tạo Video Hàng Loạt** và **Auto Edit theo video mẫu**.
 
 ## Điểm nổi bật
 
@@ -11,17 +11,21 @@ Phiên bản tinh gọn được clone từ lõi chạy **Claude Code / Codex CL
 - **Xưởng Làm Phim AI (`Xưởng Phim` & `cli.py film`)**:
   - Giao diện danh sách dự án bên trái + lưới **Storyboard 3 cột trực quan** hiển thị ảnh khung hình thật trích từ video MP4, mốc thời gian `0:00.0 · 5.5s`, nhãn khóa nhân vật, lời dẫn tiếng Việt, hộp **Image Prompt** và **Video Motion Prompt**.
   - Kiến trúc Multi-Agent (`film-studio` workflow) kết hợp tinh hoa từ các xưởng làm phim mã nguồn mở nhiều sao nhất GitHub theo ngôn ngữ: `harry0703/MoneyPrinterTurbo` (Python · 148k★), `HBAI-Ltd/Toonflow-app` (TypeScript · 23.9k★), `nexu-io/openmotion` (19.1k★), `chatfire-AI/huobao-drama` (18.3k★), `zenstory-ai/drama-skills` (CLI Skills MIT · 5.5k★) và `xuanyustudio/LocalMiniDrama` (JS · 2.6k★).
-  - Hỗ trợ **Nhập file SRT / JSON**, **Tạo phim bằng Claude Code / Codex CLI**, **Tạo clip hàng loạt**, **Ghép thành phim** và cài nhanh gói `drama-skills` ngay trong nút **★ Kho GitHub**.
+  - Hỗ trợ **Nhập file SRT / JSON**, **Tạo phim bằng Claude Code / Codex CLI**, **Tạo clip hàng loạt** (FFmpeg nhanh hoặc **Muse Chrome + Proxy**), **Ghép thành phim** và cài nhanh gói `drama-skills` ngay trong nút **★ Kho GitHub**.
+- **Tài khoản Muse Chrome & Proxy riêng cho từng nick (`Muse Proxy` & `cli.py muse`)**:
+  - **1 tài khoản = 1 hồ sơ Chrome độc lập + 1 Proxy riêng** (`IP:port:user:pass`, `http://user:pass@host:port`, `http://host:port`, `https://host:port`, `socks5://host:port`).
+  - Cầu nối **ProxyBridge cục bộ** tự chèn `Proxy-Authorization` cho HTTP proxy có mật khẩu — không bật popup đòi mật khẩu trên Chrome và không lộ mật khẩu ra log/JSON công khai.
+  - Hỗ trợ thêm lẻ, **nhập hàng loạt** (`email|IP:port:user:pass|mailbox`), **gán Proxy 1-1 hàng loạt**, **Test Proxy (ms)**, **Đăng nhập Chrome** và **Check phiên LIVE**.
 - **Tạo Video Hàng Loạt (`Tạo Video` & `cli.py video`)**:
   - Nhập 1–200 prompt cùng lúc (dán trực tiếp, nhập `.txt`/`.json` hoặc lấy thẳng từ kết quả CLI).
-  - Hỗ trợ **FFmpeg Promo nhanh** (offline, miễn phí, tích hợp sẵn FFmpeg trong `.exe`) và **Google Veo 3 API** (`Veo 3.1 Fast` / `Quality`).
+  - Hỗ trợ 3 bộ máy: **Muse AI (Chrome · chạy nhiều tài khoản song song với Proxy riêng & tự chuyển nick khi hết hạn mức)**, **FFmpeg Promo nhanh** (offline, miễn phí, tích hợp sẵn FFmpeg trong `.exe`) và **Google Veo 3 API** (`Veo 3.1 Fast` / `Quality`).
   - Ghép toàn bộ cảnh đã xong thành 1 file MP4 hoàn chỉnh và chuyển thẳng sang **Auto Edit**.
 - **Tự Động Edit Video Theo Video Mẫu (`Auto Edit` & `cli.py edit`)**:
   - Tự đo thông số & dò điểm cắt cảnh của video mẫu thành `edit_blueprint.json` + trích ảnh khung mẫu (`sample_frames/`).
   - Chạy **workflow `auto-edit` bằng Claude Code hoặc Codex CLI** để AI tự chọn đoạn đẹp từ kho clip thô và chạy FFmpeg dựng thành phẩm, hoặc bấm **Dựng nhanh đúng nhịp (FFmpeg)** ngay lập tức.
 - **Chạy được cả App Desktop lẫn dòng lệnh CLI thuần**:
-  - **App Desktop (PySide6)**: thanh điều hướng ngang phẳng hiện đại (`Quảng bá` · `Tạo Video` · `Auto Edit` · `Chạy CLI` · `Workflow` · `Cài đặt`), chuyển **Sáng / Tối** tức thì.
-  - **Dòng lệnh CLI (`cli.py` / `hanaflow-cli.exe`)**: đầy đủ lệnh `status`, `niches`, `video`, `edit`, `workflows`, `run`, `outputs`, `update`.
+  - **App Desktop (PySide6)**: thanh điều hướng ngang phẳng hiện đại (`Quảng bá` · `Xưởng Phim` · `Tạo Video` · `Muse Proxy` · `Auto Edit` · `Chạy CLI` · `Workflow` · `Cài đặt`), chuyển **Sáng / Tối** tức thì.
+  - **Dòng lệnh CLI (`cli.py` / `hanaflow-cli.exe`)**: đầy đủ lệnh `status`, `niches`, `film`, `muse`, `video`, `edit`, `workflows`, `run`, `outputs`, `update`.
 - **Tương thích Workflow & Skill với HanaMedia**:
   - Quản lý `workflows/<slug>/skills/<name>/SKILL.md`, nhập kỹ năng từ thư mục hoặc `.zip` có kiểm tra an toàn, đồng bộ có bảo vệ xung đột sang `.claude/skills`, `.agents/skills` và `~/.codex/skills`.
   - Hỗ trợ cả **Claude Code CLI (`claude`)** và **Codex CLI (`codex`)**, đọc stream JSON và dịch nhật ký tiếng Việt trực tiếp.

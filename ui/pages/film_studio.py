@@ -382,11 +382,15 @@ class FilmStudioPage(QWidget):
 
         self.new_btn = make_button("✦ Tạo từ mẫu ngách / AI", self._new_project, "primary")
         self.srt_btn = make_button("↑ Nhập SRT / JSON", self._import_srt_or_json)
+        self.render_engine_box = QComboBox()
+        self.render_engine_box.addItem("FFmpeg nhanh", "ffmpeg")
+        self.render_engine_box.addItem("Muse Chrome + Proxy", "muse")
+        self.render_engine_box.setToolTip("Chọn bộ máy tạo clip cho các cảnh Storyboard")
         self.render_btn = make_button("▸ Tạo clip hàng loạt", self._render_selected, "primary")
         self.stitch_btn = make_button("Ghép thành phim", self._stitch_movie)
         self.hub_btn = make_button("★ Kho GitHub", self._open_github_hub, "ghost")
-        for b in (self.hub_btn, self.srt_btn, self.new_btn, self.render_btn, self.stitch_btn):
-            head.addWidget(b)
+        for w in (self.hub_btn, self.srt_btn, self.new_btn, self.render_engine_box, self.render_btn, self.stitch_btn):
+            head.addWidget(w)
         root.addLayout(head)
 
         # ---- Bố cục 2 phần: Trái (Danh sách dự án) | Phải (Lưới 3 cột Storyboard Video) ----
@@ -698,20 +702,22 @@ class FilmStudioPage(QWidget):
             self.win.toast(f"Đã cập nhật cảnh #{sc['index']}.")
 
     def _render_single(self, project_id: str, scene_id: str):
+        eng = self.render_engine_box.currentData() or "ffmpeg"
         try:
-            self.win.film_studio.render_project_clips(project_id, only_scene_ids=[scene_id])
+            self.win.film_studio.render_project_clips(project_id, only_scene_ids=[scene_id], engine=eng)
             self.reload()
-            self.win.toast("Đang tạo clip & ảnh xem trước cho cảnh đã chọn…")
+            self.win.toast("Đang tạo clip bằng Muse Chrome…" if eng == "muse" else "Đang tạo clip & ảnh xem trước cho cảnh đã chọn…")
         except ValueError as err:
             self.win.toast(str(err), error=True)
 
     def _render_selected(self):
         if not self._active_project_id:
             return
+        eng = self.render_engine_box.currentData() or "ffmpeg"
         try:
-            self.win.film_studio.render_project_clips(self._active_project_id)
+            self.win.film_studio.render_project_clips(self._active_project_id, engine=eng)
             self.reload()
-            self.win.toast("Đang tạo clip hàng loạt cho toàn bộ cảnh đã chọn…")
+            self.win.toast("Đang chạy hàng loạt cảnh bằng Muse Chrome + Proxy…" if eng == "muse" else "Đang tạo clip hàng loạt cho toàn bộ cảnh đã chọn…")
         except ValueError as err:
             self.win.toast(str(err), error=True)
 

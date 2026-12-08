@@ -247,12 +247,13 @@ def _default_demo_project() -> dict:
 
 
 class FilmStudioStore:
-    def __init__(self, data: Path | None = None, output_dir_getter=None, api_key_getter=None):
+    def __init__(self, data: Path | None = None, output_dir_getter=None, api_key_getter=None, muse_store=None):
         self.root = Path(data) if data else data_root()
         self.path = self.root / "film_projects.json"
         self.thumbs_dir = self.root / "thumbs"
         self.output_dir_getter = output_dir_getter or (lambda: self.root / "films")
         self.api_key_getter = api_key_getter or (lambda: "")
+        self.muse_store = muse_store
         self.lock = threading.Lock()
         self.rendering = False
         self._stop = threading.Event()
@@ -470,18 +471,25 @@ class FilmStudioStore:
         project_id: str,
         only_scene_ids: list[str] | None = None,
         resolution: str = "720p",
+        engine: str = "ffmpeg",
         on_progress=None,
     ):
-        """Tạo clip MP4 + trích khung hình xem trước thật cho các cảnh trong dự án (chạy nền)."""
+        """Tạo clip MP4 + trích khung hình xem trước thật cho các cảnh trong dự án (FFmpeg hoặc Muse Chrome + Proxy)."""
         proj = self.get_project(project_id)
         if not proj:
             raise ValueError("Không tìm thấy dự án phim.")
         if self.rendering:
             raise ValueError("Xưởng phim đang tạo clip, vui lòng đợi xong.")
+        if engine == "muse":
+            if not self.muse_store or not self.muse_store.list_runnable_accounts():
+                raise ValueError("Chưa có tài khoản Muse sẵn sàng. Vào tab Muse & Proxy thêm nick và đăng nhập Chrome trước.")
         self._stop.clear()
         self.rendering = True
 
         def _worker():
+            import shutil
+            browser = None
+            acc_id = ""
             try:
                 out_dir = Path(self.output_dir_getter()) / proj["id"]
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -490,6 +498,8 @@ class FilmStudioStore:
                 }
                 targets = [s for s in proj["scenes"] if s["id"] in target_ids]
                 palette = ["#0D9488", "#0284C7", "#D97706", "#E11D48", "#4F46E5", "#0F766E"]
+                muse_accounts = self.muse_store.list_runnable_accounts() if (engine == "muse" and self.muse_store) else []
+
                 for i, sc in enumerate(targets, start=1):
                     if self._stop.is_set():
                         break
@@ -498,14 +508,43 @@ class FilmStudioStore:
                     clip_file = out_dir / f"scene_{sc['index']:02d}_{sc['id']}.mp4"
                     thumb_file = self.thumbs_dir / f"{proj['id']}_{sc['id']}.jpg"
                     try:
-                        video_tools.render_promo_clip(
-                            prompt=sc.get("narration_vi") or sc.get("video_prompt") or f"Scene {sc['index']}",
-                            destination=clip_file,
-                            aspect=proj.get("aspect", "16:9"),
-                            duration=float(sc.get("duration") or 5.0),
-                            resolution=resolution,
-                            accent_hex=palette[(sc["index"] - 1) % len(palette)],
-                        )
+                        if engine == "muse" and muse_accounts:
+                            acc = muse_accounts[(i - 1) % len(muse_accounts)]
+                            if browser is not None and acc["id"] != acc_id:
+                                browser.close()
+                                browser = None
+                            acc_id = acc["id"]
+                            dl_dir = self.root / "muse_downloads" / acc_id / f"film_{proj['id']}_{sc['id']}"
+                            if browser is None:
+                                browser = self.muse_store.open_browser_for(
+                                    acc_id,
+                                    downloads=dl_dir,
+                                    phase=lambda msg, idx=sc["index"]: setattr(
+                                        self, "last_message", f"[Xưởng Phim · Muse #{idx}] {msg}"[:220]
+                                    ),
+                                )
+                            else:
+                                browser.set_download_directory(dl_dir)
+                            self.muse_store.set_runtime_state(acc_id, state="busy", detail=f"Xưởng Phim cảnh #{sc['index']}")
+                            prompt_text = sc.get("video_prompt") or sc.get("image_prompt") or sc.get("narration_vi") or f"Scene {sc['index']}"
+                            downloaded = browser.generate(
+                                prompt=prompt_text,
+                                aspect=proj.get("aspect", "16:9"),
+                                duration=int(round(float(sc.get("duration") or 5.0))),
+                                stop_event=self._stop,
+                            )
+                            shutil.move(str(downloaded), str(clip_file))
+                            self.muse_store.increment_stat(acc_id, done=1)
+                            self.muse_store.set_runtime_state(acc_id, state="ready", health="LIVE", detail="Sẵn sàng tạo video.")
+                        else:
+                            video_tools.render_promo_clip(
+                                prompt=sc.get("narration_vi") or sc.get("video_prompt") or f"Scene {sc['index']}",
+                                destination=clip_file,
+                                aspect=proj.get("aspect", "16:9"),
+                                duration=float(sc.get("duration") or 5.0),
+                                resolution=resolution,
+                                accent_hex=palette[(sc["index"] - 1) % len(palette)],
+                            )
                         thumb = video_tools.extract_thumbnail(clip_file, thumb_file, at_second=0.5)
                         self.update_scene(
                             project_id,
@@ -515,6 +554,9 @@ class FilmStudioStore:
                     except Exception as err:
                         self.update_scene(project_id, sc["id"], {"status": "error"})
                         self.last_message = f"[Xưởng Phim] Lỗi cảnh #{sc['index']}: {err}"
+                        if engine == "muse" and acc_id and self.muse_store:
+                            self.muse_store.increment_stat(acc_id, failed=1)
+                            self.muse_store.set_runtime_state(acc_id, state="ready", detail=str(err)[:200])
                     if on_progress:
                         on_progress(i, len(targets))
                 updated = self.get_project(project_id)
@@ -524,6 +566,12 @@ class FilmStudioStore:
                     self.save_project(updated)
                     self.last_message = f"[Xưởng Phim] {updated['title']}: đã hoàn thành {st['clips']}/{st['count']} clip."
             finally:
+                if browser is not None:
+                    browser.close()
+                if acc_id and self.muse_store:
+                    cur = self.muse_store.get(acc_id)
+                    if cur and cur.get("state") == "busy":
+                        self.muse_store.set_runtime_state(acc_id, state="ready", detail="Sẵn sàng tạo video.")
                 self.rendering = False
 
         self._worker = threading.Thread(target=_worker, daemon=True)

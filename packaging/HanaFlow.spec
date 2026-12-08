@@ -1,14 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec đóng gói HanaFlow Studio (Windows .exe + hanaflow-cli.exe + imageio-ffmpeg tích hợp)."""
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_all
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 ICON = ROOT / "packaging" / "hanaflow.ico"
 FF_DATAS, FF_BINS, FF_HIDDEN = collect_all("imageio_ffmpeg")
+SEL_DATAS = collect_data_files("selenium")
+SEL_HIDDEN = collect_submodules("selenium")
 DATAS = [
     (str(ROOT / "ui" / "assets" / "logo.png"), "ui/assets"),
-] + collect_data_files("certifi") + FF_DATAS
+] + collect_data_files("certifi") + FF_DATAS + SEL_DATAS
 
 HIDDEN = [
     "PySide6.QtSvg",
@@ -16,8 +18,12 @@ HIDDEN = [
     "core.agent_cli",
     "core.auto_edit",
     "core.builtin_workflows",
+    "core.chrome_profile",
     "core.film_studio",
+    "core.muse_accounts",
+    "core.muse_chrome",
     "core.paths",
+    "core.proxy_bridge",
     "core.settings",
     "core.showcase",
     "core.skill_sync",
@@ -34,12 +40,13 @@ HIDDEN = [
     "ui.pages.auto_edit",
     "ui.pages.batch_video",
     "ui.pages.film_studio",
+    "ui.pages.muse_accounts",
     "ui.pages.runner",
     "ui.pages.settings",
     "ui.pages.showcase",
     "ui.pages.workflows",
-] + FF_HIDDEN
-EXCLUDES = ["selenium", "tkinter", "matplotlib", "numpy", "scipy", "pandas"]
+] + FF_HIDDEN + SEL_HIDDEN
+EXCLUDES = ["tkinter", "matplotlib", "numpy", "scipy", "pandas"]
 
 a_gui = Analysis(
     [str(ROOT / "main.py")],
@@ -54,18 +61,22 @@ a_cli = Analysis(
     [str(ROOT / "cli.py")],
     pathex=[str(ROOT)],
     binaries=FF_BINS,
-    datas=collect_data_files("certifi") + FF_DATAS,
+    datas=collect_data_files("certifi") + FF_DATAS + SEL_DATAS,
     hiddenimports=[
         "certifi",
         "core.agent_cli",
         "core.auto_edit",
+        "core.chrome_profile",
         "core.film_studio",
+        "core.muse_accounts",
+        "core.muse_chrome",
+        "core.proxy_bridge",
         "core.showcase",
         "core.updater",
         "core.video_batch",
         "core.video_tools",
         "core.workflows",
-    ] + FF_HIDDEN,
+    ] + FF_HIDDEN + SEL_HIDDEN,
     excludes=EXCLUDES,
     noarchive=False,
 )

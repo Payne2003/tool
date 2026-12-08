@@ -104,11 +104,12 @@ def parse_prompts_input(text: str) -> list[dict]:
 
 
 class BatchVideoManager:
-    def __init__(self, data: Path | None = None, output_dir_getter=None, api_key_getter=None):
+    def __init__(self, data: Path | None = None, output_dir_getter=None, api_key_getter=None, muse_store=None):
         self.root = Path(data) if data else data_root()
         self.path = self.root / "video_queue.json"
         self.output_dir_getter = output_dir_getter or (lambda: self.root / "videos")
         self.api_key_getter = api_key_getter or (lambda: "")
+        self.muse_store = muse_store
         self.lock = threading.Lock()
         self.running = False
         self._stop = threading.Event()
@@ -165,12 +166,14 @@ class BatchVideoManager:
         resolution: str = "720p",
         duration: int = 5,
         source_media: str = "",
+        account_id: str = "",
+        headless: bool | None = None,
     ) -> list[dict]:
         items = parse_prompts_input(text_or_items) if isinstance(text_or_items, str) else list(text_or_items or [])
         if not 1 <= len(items) <= 200:
             raise ValueError("Nhập từ 1 đến 200 prompt mỗi lần.")
-        if engine not in ("ffmpeg", "veo"):
-            raise ValueError("Chế độ tạo video chỉ hỗ trợ 'ffmpeg' hoặc 'veo'.")
+        if engine not in ("ffmpeg", "veo", "muse"):
+            raise ValueError("Chế độ tạo video chỉ hỗ trợ 'ffmpeg', 'veo' hoặc 'muse'.")
         if aspect not in video_tools.ASPECTS:
             aspect = "9:16"
         created = []
@@ -192,6 +195,9 @@ class BatchVideoManager:
                     "resolution": resolution if resolution in video_tools.RESOLUTIONS else "720p",
                     "duration": int(item.get("duration") or duration or 5),
                     "source_media": str(source_media or ""),
+                    "account_id": str(account_id or ""),
+                    "account_email": "",
+                    "headless": headless,
                     "status": "waiting",
                     "detail": "Đang chờ trong hàng đợi",
                     "output_path": "",
@@ -256,7 +262,12 @@ class BatchVideoManager:
             if not waiting:
                 raise ValueError("Không có video nào đang chờ trong hàng đợi.")
             if any(j["engine"] == "veo" for j in waiting) and not str(self.api_key_getter() or "").strip():
-                raise ValueError("Chưa nhập Google Gemini API Key cho Veo 3 (vào tab Cài đặt hoặc chọn chế độ FFmpeg Promo).")
+                raise ValueError("Chưa nhập Google Gemini API Key cho Veo 3 (vào tab Cài đặt hoặc chọn chế độ FFmpeg / Muse).")
+            if any(j["engine"] == "muse" for j in waiting):
+                if not self.muse_store:
+                    raise ValueError("Chưa khởi tạo kho tài khoản Muse.")
+                if not self.muse_store.list_runnable_accounts():
+                    raise ValueError("Chưa có tài khoản Muse nào sẵn sàng (vào tab Muse & Proxy thêm nick và đăng nhập Chrome).")
             self._stop.clear()
             self.running = True
             self._worker = threading.Thread(target=self._run_loop, daemon=True)
@@ -269,57 +280,188 @@ class BatchVideoManager:
         if self._worker:
             self._worker.join(timeout=timeout)
 
-    def _next_waiting(self) -> dict | None:
+    def _next_waiting(self, engines: set[str] | None = None, account_id: str = "") -> dict | None:
         with self.lock:
-            for j in self._read_locked():
-                if j.get("status") == "waiting":
-                    j["status"] = "running"
-                    j["detail"] = "Đang khởi tạo…"
-                    jobs = self._read_locked()
-                    for item in jobs:
-                        if item["id"] == j["id"]:
-                            item["status"] = "running"
-                            item["detail"] = "Đang khởi tạo…"
-                    self._write_locked(jobs)
-                    return dict(j)
+            jobs = self._read_locked()
+            for item in jobs:
+                if item.get("status") != "waiting":
+                    continue
+                if engines is not None and item.get("engine") not in engines:
+                    continue
+                if account_id:
+                    pinned = str(item.get("account_id") or "").strip()
+                    if pinned and pinned != account_id:
+                        continue
+                item["status"] = "running"
+                item["detail"] = "Đang khởi tạo…"
+                self._write_locked(jobs)
+                return dict(item)
         return None
 
     def _run_loop(self):
         try:
+            threads: list[threading.Thread] = []
+            waiting_all = [j for j in self.list_jobs() if j.get("status") == "waiting"]
+            has_local = any(j["engine"] in ("ffmpeg", "veo") for j in waiting_all)
+            has_muse = any(j["engine"] == "muse" for j in waiting_all)
+
+            if has_local:
+                t_local = threading.Thread(target=self._run_non_muse_loop, daemon=True, name="batch-local")
+                threads.append(t_local)
+
+            if has_muse and self.muse_store:
+                accounts = self.muse_store.list_runnable_accounts()
+                pinned_ids = {str(j.get("account_id") or "").strip() for j in waiting_all if j["engine"] == "muse"}
+                # Nếu tất cả job đều chỉ định 1 nick cụ thể thì chỉ mở Chrome cho đúng các nick đó
+                if pinned_ids and "" not in pinned_ids:
+                    accounts = [a for a in accounts if a["id"] in pinned_ids]
+                for acc in accounts:
+                    t_acc = threading.Thread(
+                        target=self._run_muse_account_worker,
+                        args=(acc["id"],),
+                        daemon=True,
+                        name=f"batch-muse-{acc['id']}",
+                    )
+                    threads.append(t_acc)
+
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        finally:
+            with self.lock:
+                self.running = False
+
+    def _run_non_muse_loop(self):
+        while not self._stop.is_set():
+            job = self._next_waiting(engines={"ffmpeg", "veo"})
+            if not job:
+                break
+            try:
+                out_dir = Path(self.output_dir_getter())
+                out_dir.mkdir(parents=True, exist_ok=True)
+                safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "_", job["title"]).strip("_") or "video"
+                dest = out_dir / f"{safe_title}_{job['id']}.mp4"
+                if job["engine"] == "veo":
+                    self._run_veo_job(job, dest)
+                else:
+                    self._update_job(job["id"], detail="Đang render video bằng FFmpeg…")
+                    video_tools.render_promo_clip(
+                        prompt=job["prompt"],
+                        destination=dest,
+                        aspect=job["aspect"],
+                        duration=job["duration"],
+                        resolution=job["resolution"],
+                        source_media=job.get("source_media") or None,
+                    )
+                thumb = video_tools.extract_thumbnail(dest, self.root / "thumbs" / f"batch_{job['id']}.jpg", at_second=0.5)
+                self._update_job(
+                    job["id"],
+                    status="done",
+                    detail="Hoàn tất",
+                    output_path=str(dest),
+                    thumb_path=str(thumb) if thumb else "",
+                )
+            except Exception as err:
+                self._update_job(job["id"], status="error", detail=str(err)[:260])
+
+    def _run_muse_account_worker(self, acc_id: str):
+        """Mỗi tài khoản Muse chạy trên 1 luồng riêng với cửa sổ Chrome & Proxy riêng biệt."""
+        import shutil
+        from .muse_chrome import MuseFailure
+
+        acc = self.muse_store.get(acc_id)
+        if not acc:
+            return
+        email = acc["email"]
+        proxy_tag = acc.get("proxy_endpoint") or "Trực tiếp"
+        browser = None
+        try:
             while not self._stop.is_set():
-                job = self._next_waiting()
+                job = self._next_waiting(engines={"muse"}, account_id=acc_id)
                 if not job:
                     break
+                self._update_job(job["id"], account_email=email, detail=f"[{email}] Mở Chrome ({proxy_tag})…")
+                self.muse_store.set_runtime_state(acc_id, state="busy", detail=f"Đang chạy video: {job['title']}")
                 try:
+                    if browser is None:
+                        dl_dir = self.root / "muse_downloads" / acc_id / job["id"]
+                        browser = self.muse_store.open_browser_for(
+                            acc_id,
+                            headless=job.get("headless"),
+                            downloads=dl_dir,
+                            phase=lambda msg, jid=job["id"]: (
+                                self._update_job(jid, detail=f"[{email}] {msg}"[:240]),
+                                self.muse_store.set_runtime_state(acc_id, detail=f"{msg}"[:220]),
+                            ),
+                        )
+                    else:
+                        dl_dir = self.root / "muse_downloads" / acc_id / job["id"]
+                        browser.phase = lambda msg, jid=job["id"]: (
+                            self._update_job(jid, detail=f"[{email}] {msg}"[:240]),
+                            self.muse_store.set_runtime_state(acc_id, detail=f"{msg}"[:220]),
+                        )
+                        browser.set_download_directory(dl_dir)
+
+                    ref_imgs = []
+                    src_media = str(job.get("source_media") or "").strip()
+                    if src_media and Path(src_media).is_file() and Path(src_media).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                        ref_imgs.append(src_media)
+
+                    downloaded = browser.generate(
+                        prompt=job["prompt"],
+                        aspect=job.get("aspect", "9:16"),
+                        duration=int(job.get("duration") or 5),
+                        images=ref_imgs,
+                        stop_event=self._stop,
+                    )
                     out_dir = Path(self.output_dir_getter())
                     out_dir.mkdir(parents=True, exist_ok=True)
                     safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "_", job["title"]).strip("_") or "video"
                     dest = out_dir / f"{safe_title}_{job['id']}.mp4"
-                    if job["engine"] == "veo":
-                        self._run_veo_job(job, dest)
-                    else:
-                        self._update_job(job["id"], detail="Đang render video bằng FFmpeg…")
-                        video_tools.render_promo_clip(
-                            prompt=job["prompt"],
-                            destination=dest,
-                            aspect=job["aspect"],
-                            duration=job["duration"],
-                            resolution=job["resolution"],
-                            source_media=job.get("source_media") or None,
-                        )
+                    shutil.move(str(downloaded), str(dest))
                     thumb = video_tools.extract_thumbnail(dest, self.root / "thumbs" / f"batch_{job['id']}.jpg", at_second=0.5)
                     self._update_job(
                         job["id"],
                         status="done",
-                        detail="Hoàn tất",
+                        account_email=email,
+                        detail=f"Hoàn tất qua Muse ({email})",
                         output_path=str(dest),
                         thumb_path=str(thumb) if thumb else "",
                     )
+                    self.muse_store.increment_stat(acc_id, done=1)
+                    self.muse_store.set_runtime_state(acc_id, health="LIVE", last_checked=time.time())
+                except MuseFailure as err:
+                    msg = str(err)[:260]
+                    if err.kind == "quota" or err.region or err.state in ("limited", "attention"):
+                        self.muse_store.set_runtime_state(
+                            acc_id,
+                            state=err.state or "limited",
+                            limited_until=float(err.until or 0.0),
+                            detail=msg,
+                        )
+                        # Nếu còn nick Muse khác sẵn sàng thì trả job về hàng đợi để nick khác chạy tiếp
+                        others = [a for a in self.muse_store.list_runnable_accounts() if a["id"] != acc_id]
+                        if others and not job.get("account_id"):
+                            self._update_job(job["id"], status="waiting", detail=f"Chuyển sang nick Muse khác ({msg[:120]})")
+                        else:
+                            self._update_job(job["id"], status="error", detail=f"[{email}] {msg}")
+                            self.muse_store.increment_stat(acc_id, failed=1)
+                        break  # Dừng worker của nick bị hết hạn mức / cần kiểm tra
+                    if err.unsent:
+                        self._update_job(job["id"], status="waiting", detail=f"Chưa gửi prompt ({msg[:140]})")
+                    else:
+                        self._update_job(job["id"], status="error", detail=f"[{email}] {msg}")
+                        self.muse_store.increment_stat(acc_id, failed=1)
                 except Exception as err:
-                    self._update_job(job["id"], status="error", detail=str(err)[:260])
+                    self._update_job(job["id"], status="error", detail=f"[{email}] {str(err)[:240]}")
+                    self.muse_store.increment_stat(acc_id, failed=1)
         finally:
-            with self.lock:
-                self.running = False
+            if browser is not None:
+                browser.close()
+            cur = self.muse_store.get(acc_id)
+            if cur and cur.get("state") == "busy":
+                self.muse_store.set_runtime_state(acc_id, state="ready", detail="Sẵn sàng tạo video.")
 
     def _run_veo_job(self, job: dict, dest: Path):
         key = str(self.api_key_getter() or "").strip()

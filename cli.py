@@ -330,12 +330,15 @@ def cmd_update(args, settings: SettingsStore, _showcase: ShowcaseStore, workflow
 
 
 def cmd_video(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    from core.muse_accounts import MuseAccountStore
     from core.video_batch import BatchVideoManager
     out_dir = Path(settings.get("video_output_dir") or (workflows.home / "output" / "videos"))
+    muse_store = MuseAccountStore(data=settings.root)
     mgr = BatchVideoManager(
         data=settings.root,
         output_dir_getter=lambda: out_dir,
         api_key_getter=lambda: settings.get("gemini_api_key", ""),
+        muse_store=muse_store,
     )
     act = args.video_action
     if act == "list":
@@ -346,11 +349,18 @@ def cmd_video(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows
         s = mgr.summary()
         print(_bold(f"\n🎬 Hàng đợi Tạo Video ({s['total']} mục · Chờ {s['waiting']} · Xong {s['done']} · Lỗi {s['error']})\n"))
         for j in jobs:
-            print(f"  [{j['status']:<7}] {j['title']} ({j['engine']}, {j['aspect']}, {j['duration']}s) — {j['detail']}")
+            acc = f" [{j['account_email']}]" if j.get("account_email") else ""
+            print(f"  [{j['status']:<7}] {j['title']} ({j['engine']}{acc}, {j['aspect']}, {j['duration']}s) — {j['detail']}")
         print()
         return 0
     if act == "add":
         text = Path(args.file).read_text(encoding="utf-8", errors="replace") if args.file else "\n".join(args.prompts or [])
+        acc_id = ""
+        if args.account:
+            found = muse_store.get(args.account)
+            if not found:
+                raise ValueError(f"Không tìm thấy tài khoản Muse: {args.account}")
+            acc_id = found["id"]
         added = mgr.enqueue(
             text,
             engine=args.engine,
@@ -358,8 +368,10 @@ def cmd_video(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows
             resolution=args.resolution,
             duration=args.duration,
             source_media=args.media or "",
+            account_id=acc_id,
+            headless=True if args.headless else None,
         )
-        print(_ok(f"✓ Đã thêm {len(added)} video vào hàng đợi."))
+        print(_ok(f"✓ Đã thêm {len(added)} video vào hàng đợi (chế độ: {args.engine})."))
         return 0
     if act == "run":
         mgr.start()
@@ -417,10 +429,12 @@ def cmd_edit(args, _settings: SettingsStore, _showcase: ShowcaseStore, workflows
 
 def cmd_film(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
     from core.film_studio import FilmStudioStore, GITHUB_FILM_STUDIOS
+    from core.muse_accounts import MuseAccountStore
     store = FilmStudioStore(
         data=settings.root,
         output_dir_getter=lambda: workflows.home / "output" / "films",
         api_key_getter=lambda: settings.get("gemini_api_key", ""),
+        muse_store=MuseAccountStore(data=settings.root),
     )
     act = args.film_action
     if act == "studios":
@@ -466,7 +480,7 @@ def cmd_film(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows:
         )
         return int(workflows.wait("film-studio") or 0)
     if act == "render":
-        store.render_project_clips(args.project_id, resolution=args.resolution)
+        store.render_project_clips(args.project_id, resolution=args.resolution, engine=args.engine)
         store.wait_render()
         print(_ok(f"✓ {store.last_message}"))
         return 0
@@ -477,10 +491,89 @@ def cmd_film(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows:
     return 1
 
 
+def cmd_muse(args, settings: SettingsStore, _showcase: ShowcaseStore, _workflows: WorkflowManager) -> int:
+    from core.muse_accounts import MuseAccountStore
+    store = MuseAccountStore(data=settings.root)
+    act = args.muse_action
+    if act == "list":
+        accs = store.list_accounts()
+        if args.json:
+            print(json.dumps({"summary": store.summary(), "accounts": accs}, ensure_ascii=False, indent=2))
+            return 0
+        sm = store.summary()
+        print(_bold(f"\n🌐 Tài khoản Muse & Proxy riêng ({sm['total']} nick · Sẵn sàng {sm['ready']} · Có Proxy {sm['with_proxy']})\n"))
+        for a in accs:
+            chk = a.get("proxy_check") or {}
+            px_stat = f" · ✓ {chk['ms']}ms" if chk.get("state") == "ok" and chk.get("ms") is not None else (
+                f" · ✕ {chk.get('error', '')[:40]}" if chk.get("state") == "failed" else ""
+            )
+            print(f"  • {_bold(a['email'])} {_dim('[' + a['id'] + ']')}  [{a['state']}/{a['health']}]")
+            print(f"    Proxy: {a['proxy_label']}{px_stat}  ·  Xong {a['jobs_done']} · Lỗi {a['jobs_failed']}")
+        print()
+        return 0
+    if act == "add":
+        acc = store.add_account(
+            email=args.email,
+            proxy=args.proxy or "",
+            mailbox=args.mailbox or "",
+            label=args.label or "",
+            chat_mode=args.chat_mode,
+            headless=args.headless,
+        )
+        if args.json:
+            print(json.dumps(acc, ensure_ascii=False, indent=2))
+            return 0
+        print(_ok(f"✓ Đã thêm tài khoản Muse {acc['email']} (id: {acc['id']}) · Proxy: {acc['proxy_label']}"))
+        return 0
+    if act == "import":
+        text = Path(args.file).read_text(encoding="utf-8", errors="replace")
+        res = store.add_bulk(text)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        print(_ok(f"✓ Đã nhập {len(res['added'])} tài khoản Muse."))
+        for e in res["errors"]:
+            print(_warn(f"  ! {e}"))
+        return 0
+    if act == "set-proxy":
+        acc = store.update_account(args.account, proxy=args.proxy, clear_proxy=(not args.proxy.strip()))
+        print(_ok(f"✓ Đã cập nhật Proxy cho {acc['email']}: {acc['proxy_label']}"))
+        return 0
+    if act == "assign-proxies":
+        text = Path(args.file).read_text(encoding="utf-8", errors="replace")
+        res = store.assign_proxies_bulk(text, only_empty=args.only_empty)
+        print(_ok(f"✓ Đã gán Proxy riêng cho {res['assigned']}/{res['total_accounts']} tài khoản Muse."))
+        return 0
+    if act == "check-proxy":
+        if args.account:
+            res = store.check_account_proxy(args.account, wait=True)
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            print(_ok(f"✓ Proxy OK ({res.get('ms')}ms)") if res.get("state") == "ok" else _warn(f"Proxy: {res.get('state')} — {res.get('error')}"))
+            return 0 if res.get("state") in ("ok", "untested", "direct") else 1
+        n = store.check_all_proxies(wait=True)
+        print(_ok(f"✓ Đã kiểm tra xong {n} Proxy của các tài khoản Muse."))
+        return 0
+    if act == "login":
+        acc = store.login_account(args.account)
+        print(_ok(f"✓ Đăng nhập Muse thành công trên Chrome: {acc['email']}"))
+        return 0
+    if act == "check-session":
+        res = store.check_session(args.account, headless=not args.show_chrome)
+        print(_ok(f"✓ Phiên {args.account}: {res['health']} — {res['detail']}"))
+        return 0 if res["health"] == "LIVE" else 1
+    if act == "remove":
+        store.delete_account(args.account)
+        print(_ok(f"✓ Đã xóa tài khoản Muse: {args.account}"))
+        return 0
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hanaflow",
-        description="HanaFlow Studio CLI — Quảng bá ngách mới & chạy Workflow qua Claude Code / Codex CLI.",
+        description="HanaFlow Studio CLI — Quảng bá ngách mới, Xưởng Phim AI, Muse Chrome + Proxy riêng & CLI Studio.",
     )
     parser.add_argument("--data-dir", help="Thư mục dữ liệu tùy chỉnh (mặc định data/)")
     parser.add_argument("--workspace", help="Thư mục làm việc tùy chỉnh (mặc định ~/HanaFlow)")
@@ -560,21 +653,56 @@ def build_parser() -> argparse.ArgumentParser:
     p_out.add_argument("--json", action="store_true")
 
     # video (Tạo video hàng loạt)
-    p_vid = sub.add_parser("video", help="Tạo video hàng loạt (FFmpeg Promo / Google Veo 3 API) & ghép cảnh")
+    p_vid = sub.add_parser("video", help="Tạo video hàng loạt (Muse Chrome + Proxy / FFmpeg Promo / Google Veo 3 API) & ghép cảnh")
     vs = p_vid.add_subparsers(dest="video_action", required=True)
     p_vl = vs.add_parser("list", help="Xem hàng đợi tạo video")
     p_vl.add_argument("--json", action="store_true")
     p_va = vs.add_parser("add", help="Thêm hàng loạt prompt vào hàng đợi")
     p_va.add_argument("prompts", nargs="*", help="Các câu prompt (hoặc dùng --file)")
     p_va.add_argument("--file", default="", help="Nhập prompt từ file .txt hoặc .json")
-    p_va.add_argument("--engine", default="ffmpeg", choices=["ffmpeg", "veo"])
+    p_va.add_argument("--engine", default="ffmpeg", choices=["ffmpeg", "veo", "muse"])
     p_va.add_argument("--aspect", default="9:16")
     p_va.add_argument("--resolution", default="720p")
     p_va.add_argument("--duration", type=int, default=5)
-    p_va.add_argument("--media", default="", help="Ảnh hoặc video nền (chế độ FFmpeg)")
+    p_va.add_argument("--media", default="", help="Ảnh/video nền (FFmpeg) hoặc ảnh tham chiếu (Muse)")
+    p_va.add_argument("--account", default="", help="Email hoặc ID tài khoản Muse cụ thể (bỏ trống = xoay vòng song song)")
+    p_va.add_argument("--headless", action="store_true", help="Chạy ẩn Chrome khi tạo video Muse")
     vs.add_parser("run", help="Chạy toàn bộ hàng đợi video đang chờ")
     p_vst = vs.add_parser("stitch", help="Ghép các video đã xong thành 1 file MP4")
     p_vst.add_argument("--out", default="", help="Đường dẫn file MP4 đầu ra")
+
+    # muse (Tài khoản Muse & Proxy riêng từng nick)
+    p_ms = sub.add_parser("muse", help="Quản lý tài khoản Muse & gắn Proxy riêng cho từng nick Chrome")
+    ms = p_ms.add_subparsers(dest="muse_action", required=True)
+    p_ml = ms.add_parser("list", help="Liệt kê tài khoản Muse & Proxy đang gắn")
+    p_ml.add_argument("--json", action="store_true")
+    p_ma = ms.add_parser("add", help="Thêm 1 tài khoản Muse kèm Proxy riêng")
+    p_ma.add_argument("email", help="Email tài khoản Muse")
+    p_ma.add_argument("--proxy", default="", help="Proxy riêng: IP:port:user:pass, http://host:port hoặc socks5://host:port")
+    p_ma.add_argument("--mailbox", default="", help="Link hộp thư nhận mã OTP (tùy chọn)")
+    p_ma.add_argument("--label", default="", help="Tên gợi nhớ")
+    p_ma.add_argument("--chat-mode", default="auto", choices=["auto", "main", "side"])
+    p_ma.add_argument("--headless", action="store_true")
+    p_ma.add_argument("--json", action="store_true")
+    p_mi = ms.add_parser("import", help="Nhập hàng loạt tài khoản từ file .txt (mỗi dòng: email|proxy|mailbox)")
+    p_mi.add_argument("file")
+    p_mi.add_argument("--json", action="store_true")
+    p_msp = ms.add_parser("set-proxy", help="Gắn hoặc gỡ Proxy riêng cho 1 tài khoản Muse")
+    p_msp.add_argument("account", help="Email hoặc ID tài khoản Muse")
+    p_msp.add_argument("proxy", nargs="?", default="", help="Chuỗi Proxy (bỏ trống để gỡ về trực tiếp)")
+    p_map = ms.add_parser("assign-proxies", help="Gán file danh sách Proxy 1-1 cho từng tài khoản Muse")
+    p_map.add_argument("file", help="File text mỗi dòng 1 Proxy")
+    p_map.add_argument("--only-empty", action="store_true")
+    p_mcp = ms.add_parser("check-proxy", help="Kiểm tra tốc độ & kết nối Proxy của tài khoản Muse")
+    p_mcp.add_argument("account", nargs="?", default="", help="Email hoặc ID (bỏ trống = test tất cả)")
+    p_mcp.add_argument("--json", action="store_true")
+    p_mlg = ms.add_parser("login", help="Mở Chrome với Proxy riêng của nick để đăng nhập Muse")
+    p_mlg.add_argument("account", help="Email hoặc ID tài khoản Muse")
+    p_mcs = ms.add_parser("check-session", help="Kiểm tra phiên Muse LIVE qua Proxy riêng")
+    p_mcs.add_argument("account", help="Email hoặc ID tài khoản Muse")
+    p_mcs.add_argument("--show-chrome", action="store_true")
+    p_mrm = ms.add_parser("remove", help="Xóa tài khoản Muse & hồ sơ Chrome riêng")
+    p_mrm.add_argument("account", help="Email hoặc ID tài khoản Muse")
 
     # edit (Tự động Edit video theo video mẫu)
     p_ed = sub.add_parser("edit", help="Tự động edit video theo video mẫu (Claude Code / Codex / FFmpeg)")
@@ -612,6 +740,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_frn = fs.add_parser("render", help="Tạo clip MP4 hàng loạt cho các cảnh trong dự án")
     p_frn.add_argument("project_id")
     p_frn.add_argument("--resolution", default="720p")
+    p_frn.add_argument("--engine", default="ffmpeg", choices=["ffmpeg", "muse"])
     p_fmg = fs.add_parser("stitch", help="Ghép các clip của dự án thành 1 phim hoàn chỉnh")
     p_fmg.add_argument("project_id")
 
@@ -650,6 +779,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_outputs(args, settings, showcase, workflows)
         if args.command == "video":
             return cmd_video(args, settings, showcase, workflows)
+        if args.command == "muse":
+            return cmd_muse(args, settings, showcase, workflows)
         if args.command == "edit":
             return cmd_edit(args, settings, showcase, workflows)
         if args.command == "film":

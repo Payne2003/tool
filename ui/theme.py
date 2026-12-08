@@ -141,9 +141,9 @@ QPushButton#topNav {{
     border: none;
     border-bottom: 2.5px solid transparent;
     border-radius: 0px;
-    padding: 0px 14px;
+    padding: 0px 9px;
     height: 54px;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
 }}
 QPushButton#topNav:hover:!checked {{

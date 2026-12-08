@@ -42,11 +42,21 @@ class UiSmokeTests(unittest.TestCase):
         win.show()
         self.app.processEvents()
 
-        # Kiểm tra chuyển đủ 7 tab điều hướng ngang
-        for key in ("showcase", "film_studio", "batch", "auto_edit", "runner", "workflows", "settings"):
+        # Kiểm tra chuyển đủ 8 tab điều hướng ngang
+        for key in ("showcase", "film_studio", "batch", "muse", "auto_edit", "runner", "workflows", "settings"):
             win.show_page(key)
             self.app.processEvents()
             self.assertEqual(win.stack.currentWidget(), win.pages[key])
+
+        # Thêm tài khoản Muse kèm Proxy riêng & kiểm tra hiển thị trên trang Muse & Tạo Video
+        win.muse_accounts.add_account("demo1@muse.local", proxy="10.1.2.3:8080:u1:p1", label="US-01")
+        win.show_page("muse")
+        self.app.processEvents()
+        win.show_page("batch")
+        win.pages["batch"].select_engine("muse")
+        self.app.processEvents()
+        self.assertTrue(win.pages["batch"].muse_row.isVisible())
+        self.assertGreaterEqual(win.pages["batch"].muse_acc_box.count(), 2)
 
         # Kiểm tra chuyển Sáng / Tối
         win.apply_theme("dark", save=True)

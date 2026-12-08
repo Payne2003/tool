@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.film_studio import FilmStudioStore
+from core.muse_accounts import MuseAccountStore
 from core.paths import resource_root
 from core.settings import SettingsStore
 from core.showcase import ShowcaseStore
@@ -32,6 +33,7 @@ from . import icons, theme
 from .pages.auto_edit import AutoEditPage
 from .pages.batch_video import BatchVideoPage
 from .pages.film_studio import FilmStudioPage
+from .pages.muse_accounts import MuseAccountsPage
 from .pages.runner import RunnerPage
 from .pages.settings import SettingsPage
 from .pages.showcase import ShowcasePage
@@ -42,6 +44,7 @@ NAV_ITEMS = [
     ("showcase", "Quảng bá", "sparkles"),
     ("film_studio", "Xưởng Phim", "film"),
     ("batch", "Tạo Video", "play"),
+    ("muse", "Muse Proxy", "users"),
     ("auto_edit", "Auto Edit", "scissors"),
     ("runner", "Chạy CLI", "terminal"),
     ("workflows", "Workflow", "layers"),
@@ -57,15 +60,19 @@ class MainWindow(QMainWindow):
         self.workflows = workflows
         self.workflows.ensure_defaults()
 
+        self.muse_accounts = MuseAccountStore(data=self.settings.root)
+
         self.batch_video = BatchVideoManager(
             data=self.settings.root,
             output_dir_getter=self.video_output_dir,
             api_key_getter=lambda: self.settings.get("gemini_api_key", ""),
+            muse_store=self.muse_accounts,
         )
         self.film_studio = FilmStudioStore(
             data=self.settings.root,
             output_dir_getter=lambda: self.workflows.home / "output" / "films",
             api_key_getter=lambda: self.settings.get("gemini_api_key", ""),
+            muse_store=self.muse_accounts,
         )
 
         self.updater = Updater(
@@ -82,7 +89,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(logo_file)))
 
         self.resize(1400, 890)
-        self.setMinimumSize(1060, 650)
+        self.setMinimumSize(1080, 650)
 
         root = QWidget()
         lay = QVBoxLayout(root)
@@ -100,13 +107,14 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         lay.addWidget(self.stack, 1)
 
-        # Thanh trạng thái dưới cùng (hiển thị hoạt động Xưởng Phim / Video / CLI trực tiếp)
+        # Thanh trạng thái dưới cùng (hiển thị hoạt động Xưởng Phim / Video / Muse / CLI trực tiếp)
         lay.addWidget(self._build_statusbar())
 
         self.pages = {
             "showcase": ShowcasePage(self),
             "film_studio": FilmStudioPage(self),
             "batch": BatchVideoPage(self),
+            "muse": MuseAccountsPage(self),
             "auto_edit": AutoEditPage(self),
             "runner": RunnerPage(self),
             "workflows": WorkflowsPage(self),
@@ -136,28 +144,29 @@ class MainWindow(QMainWindow):
         bar.setObjectName("topbar")
         bar.setFixedHeight(56)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(20, 0, 18, 0)
-        lay.setSpacing(6)
+        lay.setContentsMargins(16, 0, 14, 0)
+        lay.setSpacing(2)
 
         # Thương hiệu bên trái
         brand_wrap = QWidget()
         brand_wrap.setObjectName("transparentBox")
         bl = QHBoxLayout(brand_wrap)
-        bl.setContentsMargins(0, 0, 10, 0)
-        bl.setSpacing(9)
+        bl.setContentsMargins(0, 0, 8, 0)
+        bl.setSpacing(8)
         self.brand_logo = QLabel()
-        self.brand_logo.setFixedSize(30, 30)
+        self.brand_logo.setFixedSize(28, 28)
         bl.addWidget(self.brand_logo)
 
         btext = QVBoxLayout()
         btext.setSpacing(0)
         self.brand_title = QLabel("HanaFlow")
         self.brand_title.setObjectName("brandTitle")
-        self.brand_sub = QLabel("AI FILM & CLI STUDIO")
+        self.brand_sub = QLabel("AI FILM & CLI")
         self.brand_sub.setObjectName("brandSub")
         btext.addWidget(self.brand_title)
         btext.addWidget(self.brand_sub)
         bl.addLayout(btext)
+        brand_wrap.setMinimumWidth(148)
         lay.addWidget(brand_wrap)
 
         # Dải tab ngang phẳng tinh gọn (underline active indicator)
@@ -182,6 +191,7 @@ class MainWindow(QMainWindow):
         self.engine_pill.mousePressEvent = lambda _e: self.show_page("settings")
         lay.addWidget(self.engine_pill)
 
+        lay.addSpacing(4)
         self.present_btn = QToolButton()
         self.present_btn.setObjectName("topIconBtn")
         self.present_btn.setText("Trình chiếu")
@@ -193,6 +203,7 @@ class MainWindow(QMainWindow):
         self.present_btn.toggled.connect(self.toggle_presentation)
         lay.addWidget(self.present_btn)
 
+        lay.addSpacing(4)
         self.theme_btn = QToolButton()
         self.theme_btn.setObjectName("topIconBtn")
         self.theme_btn.setCursor(Qt.PointingHandCursor)
@@ -211,7 +222,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(12)
         self.status_left = QLabel("Xưởng Làm Phim AI & CLI sẵn sàng.")
         self.status_left.setObjectName("small")
-        self.status_right = QLabel(f"v{APP_VERSION} · 0 luồng đang chạy")
+        self.status_right = QLabel(f"v{APP_VERSION} · Muse 0/0 · 0 luồng")
         self.status_right.setObjectName("small")
         log_btn = make_button("Nhật ký CLI", lambda: self.show_page("runner"), "ghost")
         log_btn.setFixedHeight(24)
@@ -249,8 +260,10 @@ class MainWindow(QMainWindow):
     def _tick_status(self):
         self._sync_update_ui()
         active_threads = int(bool(self.workflows.any_running())) + int(self.batch_video.running) + int(self.film_studio.rendering)
+        ms = self.muse_accounts.summary()
         self.status_left.setText(self.film_studio.last_message)
-        self.status_right.setText(f"v{APP_VERSION} · {active_threads} luồng đang chạy")
+        self.status_right.setText(f"v{APP_VERSION} · Muse {ms['ready']}/{ms['total']} ({ms['with_proxy']} proxy) · {active_threads} luồng")
+        self.status_right.adjustSize()
 
     def check_updates(self, silent: bool = False):
         def _done(st: dict):
@@ -361,6 +374,8 @@ class MainWindow(QMainWindow):
             self.pages["runner"].refresh_outputs()
         elif key == "batch":
             self.pages["batch"].refresh_queue()
+        elif key == "muse":
+            self.pages["muse"].refresh(force=True)
         elif key == "film_studio":
             self.pages["film_studio"].reload()
 

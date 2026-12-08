@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -60,11 +61,16 @@ class BatchVideoPage(QWidget):
         lh.setSpacing(2)
         t = QLabel("Tạo Video Hàng Loạt")
         t.setObjectName("pageTitle")
-        sub = QLabel("Nhập hàng loạt prompt (TXT, JSON từ CLI hoặc dán trực tiếp) → tạo tự động bằng FFmpeg hoặc Google Veo 3 API → ghép cảnh.")
+        sub = QLabel(
+            "Nhập hàng loạt prompt (TXT, JSON từ CLI hoặc dán trực tiếp) → chạy bằng Muse Chrome (nhiều nick + Proxy riêng), "
+            "FFmpeg nhanh hoặc Google Veo 3 API → ghép cảnh."
+        )
         sub.setObjectName("muted")
+        sub.setWordWrap(True)
         lh.addWidget(t)
         lh.addWidget(sub)
         head.addLayout(lh, 1)
+        head.addWidget(make_button("Tài khoản Muse & Proxy", lambda: self.win.show_page("muse")))
         head.addWidget(make_button("Đổi thư mục lưu", self._pick_out_dir))
         head.addWidget(make_button("Mở thư mục video", self._open_out_dir))
         root.addLayout(head)
@@ -75,16 +81,18 @@ class BatchVideoPage(QWidget):
         # ---- Cột trái: Nhập hàng loạt & cấu hình ----
         left_card = QFrame()
         left_card.setObjectName("card")
-        left_card.setMinimumWidth(400)
-        left_card.setMaximumWidth(450)
+        left_card.setMinimumWidth(410)
+        left_card.setMaximumWidth(465)
         ll = QVBoxLayout(left_card)
         ll.setContentsMargins(20, 18, 20, 18)
         ll.setSpacing(10)
 
         ll.addWidget(self._fl("Chế độ tạo video"))
         self.engine_box = QComboBox()
+        self.engine_box.addItem("Muse AI (Chrome · Nhiều tài khoản + Proxy riêng)", "muse")
         self.engine_box.addItem("FFmpeg Promo nhanh (Miễn phí · Offline)", "ffmpeg")
         self.engine_box.addItem("Google Veo 3 API (AI Video thật · cần API Key)", "veo")
+        self.engine_box.setCurrentIndex(1)  # mặc định FFmpeg cho máy chưa thêm nick, hoặc đổi sang Muse 1 chạm
         self.engine_box.currentIndexChanged.connect(self._on_engine_changed)
         ll.addWidget(self.engine_box)
 
@@ -106,6 +114,24 @@ class BatchVideoPage(QWidget):
         grid_row.addWidget(self.dur_spin)
         ll.addLayout(grid_row)
 
+        # Cấu hình riêng cho Muse Chrome + Proxy
+        self.muse_row = QWidget()
+        self.muse_row.setObjectName("transparentBox")
+        msl = QVBoxLayout(self.muse_row)
+        msl.setContentsMargins(0, 0, 0, 0)
+        msl.setSpacing(6)
+        mr1 = QHBoxLayout()
+        mr1.setSpacing(6)
+        self.muse_acc_box = QComboBox()
+        mr1.addWidget(self.muse_acc_box, 1)
+        mr1.addWidget(make_button("Quản lý nick", lambda: self.win.show_page("muse"), "ghost"))
+        msl.addLayout(mr1)
+        self.muse_headless_chk = QCheckBox("Chạy ẩn Chrome (Headless)")
+        self.muse_headless_chk.setToolTip("Bỏ chọn để hiện trực tiếp các cửa sổ Chrome Muse khi tạo video")
+        msl.addWidget(self.muse_headless_chk)
+        self.muse_row.hide()
+        ll.addWidget(self.muse_row)
+
         self.veo_row = QWidget()
         self.veo_row.setObjectName("transparentBox")
         vl = QHBoxLayout(self.veo_row)
@@ -119,7 +145,7 @@ class BatchVideoPage(QWidget):
         self.veo_row.hide()
         ll.addWidget(self.veo_row)
 
-        # Ảnh / video nền (cho chế độ FFmpeg Promo)
+        # Ảnh / video nền (FFmpeg Promo) hoặc ảnh tham chiếu (Muse Chrome)
         self.media_row = QWidget()
         self.media_row.setObjectName("transparentBox")
         ml = QHBoxLayout(self.media_row)
@@ -129,7 +155,7 @@ class BatchVideoPage(QWidget):
         self.media_label.setObjectName("small")
         self.media_label.setWordWrap(True)
         ml.addWidget(self.media_label, 1)
-        ml.addWidget(make_button("Chọn ảnh/clip nền", self._pick_media))
+        ml.addWidget(make_button("Chọn ảnh/clip", self._pick_media))
         self.clear_media_btn = make_button("✕", self._clear_media, "ghost")
         self.clear_media_btn.hide()
         ml.addWidget(self.clear_media_btn)
@@ -237,10 +263,38 @@ class BatchVideoPage(QWidget):
         lb.setObjectName("fieldLabel")
         return lb
 
+    def select_engine(self, engine: str):
+        idx = self.engine_box.findData(engine)
+        if idx >= 0:
+            self.engine_box.setCurrentIndex(idx)
+        self._on_engine_changed()
+
     def _on_engine_changed(self):
-        is_veo = self.engine_box.currentData() == "veo"
+        eng = self.engine_box.currentData()
+        is_veo = eng == "veo"
+        is_muse = eng == "muse"
         self.veo_row.setVisible(is_veo)
+        self.muse_row.setVisible(is_muse)
         self.media_row.setVisible(not is_veo)
+        if not self._source_media:
+            self.media_label.setText(
+                "Ảnh nhân vật / sản phẩm đính kèm vào Muse (tùy chọn)" if is_muse else "Nền mặc định theo màu thương hiệu"
+            )
+        if is_muse:
+            self._refresh_muse_accounts()
+
+    def _refresh_muse_accounts(self):
+        current = self.muse_acc_box.currentData() or ""
+        accs = self.win.muse_accounts.list_runnable_accounts()
+        self.muse_acc_box.blockSignals(True)
+        self.muse_acc_box.clear()
+        self.muse_acc_box.addItem(f"Tự động xoay vòng ({len(accs)} nick Muse)", "")
+        for a in accs:
+            px = a.get("proxy_endpoint") or "Trực tiếp"
+            self.muse_acc_box.addItem(f"{a['email']} · {px}", a["id"])
+        idx = self.muse_acc_box.findData(current)
+        self.muse_acc_box.setCurrentIndex(idx if idx >= 0 else 0)
+        self.muse_acc_box.blockSignals(False)
 
     def _pick_media(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -253,7 +307,10 @@ class BatchVideoPage(QWidget):
 
     def _clear_media(self):
         self._source_media = ""
-        self.media_label.setText("Nền mặc định theo màu thương hiệu")
+        is_muse = self.engine_box.currentData() == "muse"
+        self.media_label.setText(
+            "Ảnh nhân vật / sản phẩm đính kèm vào Muse (tùy chọn)" if is_muse else "Nền mặc định theo màu thương hiệu"
+        )
         self.clear_media_btn.hide()
 
     def _import_file(self):
@@ -287,15 +344,18 @@ class BatchVideoPage(QWidget):
         if not text:
             self.win.toast("Hãy nhập ít nhất 1 dòng prompt trước.", error=True)
             return
+        eng = self.engine_box.currentData() or "ffmpeg"
         try:
             added = self.win.batch_video.enqueue(
                 text,
-                engine=self.engine_box.currentData() or "ffmpeg",
+                engine=eng,
                 model=self.model_box.currentData() or "Veo 3.1 - Fast",
                 aspect=self.aspect_box.currentData() or "9:16",
                 resolution=self.res_box.currentData() or "720p",
                 duration=self.dur_spin.value(),
                 source_media=self._source_media,
+                account_id=(self.muse_acc_box.currentData() or "") if eng == "muse" else "",
+                headless=self.muse_headless_chk.isChecked() if eng == "muse" else None,
             )
             self.prompts_in.clear()
             self.refresh_queue()
@@ -380,6 +440,8 @@ class BatchVideoPage(QWidget):
         open_folder_os(self.win.video_output_dir())
 
     def refresh_queue(self):
+        if self.engine_box.currentData() == "muse":
+            self._refresh_muse_accounts()
         s = self.win.batch_video.summary()
         self.p_total.set(f"Tổng: {s['total']}", "muted")
         self.p_wait.set(f"Chờ: {s['waiting']}", "info")
@@ -404,7 +466,10 @@ class BatchVideoPage(QWidget):
         self.queue_list.setIconSize(QSize(112, 64))
         for j in reversed(jobs):
             st = STATUS_VN.get(j["status"], j["status"])
-            eng = "Veo 3" if j["engine"] == "veo" else "FFmpeg"
+            eng_map = {"veo": "Veo 3", "muse": "Muse Chrome", "ffmpeg": "FFmpeg"}
+            eng = eng_map.get(j["engine"], j["engine"])
+            if j.get("account_email"):
+                eng += f" ({j['account_email']})"
             snippet = j["prompt"].replace("\n", " ")[:110]
             line1 = f"[{st}]  {j['title']}  ·  {eng} · {j['aspect']} · {j['duration']}s"
             line2 = f"    {snippet}  —  {j['detail']}"
