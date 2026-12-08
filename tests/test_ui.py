@@ -73,6 +73,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg.result_payload["name"], "Ngách Cập Nhật")
 
         win.close()
+        self.app.processEvents()
 
 
 if __name__ == "__main__":

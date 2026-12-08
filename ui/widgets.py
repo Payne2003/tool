@@ -250,3 +250,10 @@ def run_async(fn, on_ok=None, on_err=None):
     task.finished.connect(_cleanup)
     task.start()
     return task
+
+
+def wait_all_tasks(timeout_ms: int = 3000):
+    for task in list(_ACTIVE_TASKS):
+        if task.isRunning():
+            task.wait(timeout_ms)
+

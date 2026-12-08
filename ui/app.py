@@ -345,6 +345,8 @@ class MainWindow(QMainWindow):
         running = self.workflows.any_running()
         if running:
             self.workflows.stop(running)
+        from .widgets import wait_all_tasks
+        wait_all_tasks(3000)
         super().closeEvent(event)
 
 
