@@ -638,18 +638,22 @@ class WorkflowManager:
                 on_line(header)
 
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            process = subprocess.Popen(
-                args,
-                cwd=str(self.home),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                creationflags=flags,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=run_env(),
-            )
+            try:
+                process = subprocess.Popen(
+                    args,
+                    cwd=str(self.home),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    creationflags=flags,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=run_env(),
+                )
+            except Exception:
+                log_handle.close()
+                raise
             try:
                 assert process.stdin is not None
                 process.stdin.write(prompt_text)
@@ -657,14 +661,6 @@ class WorkflowManager:
             except OSError:
                 pass
 
-            self.runs[slug] = {
-                "process": process,
-                "log": log_path,
-                "engine": chosen,
-                "mode": mode,
-                "started": time.time(),
-                "handle": log_handle,
-            }
             parser = stream_line if chosen == "claude" else codex_line
 
             def _pump():
@@ -684,9 +680,11 @@ class WorkflowManager:
                         except Exception:
                             pass
 
+            pump_thread = threading.Thread(target=_pump, daemon=True)
+
             def _wait():
                 code = process.wait()
-                time.sleep(0.15)
+                pump_thread.join(timeout=2)
                 footer = f"\n# Kết thúc (mã {code}) · {time.strftime('%H:%M:%S')}"
                 try:
                     log_handle.write(footer + "\n")
@@ -708,15 +706,29 @@ class WorkflowManager:
                     except Exception:
                         pass
 
-            threading.Thread(target=_pump, daemon=True).start()
-            threading.Thread(target=_wait, daemon=True).start()
+            wait_thread = threading.Thread(target=_wait, daemon=True)
+            self.runs[slug] = {
+                "process": process,
+                "log": log_path,
+                "engine": chosen,
+                "mode": mode,
+                "started": time.time(),
+                "handle": log_handle,
+                "waiter": wait_thread,
+            }
+            pump_thread.start()
+            wait_thread.start()
         return self.status(slug)
 
     def wait(self, slug: str, timeout: float | None = None) -> int | None:
         run = self.runs.get(slug)
         if not run:
             return None
-        return run["process"].wait(timeout=timeout)
+        code = run["process"].wait(timeout=timeout)
+        waiter = run.get("waiter")
+        if waiter:
+            waiter.join(timeout=5)
+        return code
 
     def open_chat(self, slug: str, engine: str = "auto", topic: str = ""):
         chosen = engine if engine in ("claude", "codex") else agent_cli.pick(engine)

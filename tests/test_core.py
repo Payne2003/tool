@@ -1,5 +1,6 @@
 """Unit tests cho core (ShowcaseStore, WorkflowManager, skill_sync, agent_cli)."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -132,9 +133,13 @@ class WorkflowTests(unittest.TestCase):
             "print(json.dumps({'type':'result','is_error':False,'result':'Xong kịch bản mẫu'}))\n",
             encoding="utf-8",
         )
-        wrapper = Path(self.tmp.name) / "fake_claude.sh"
-        wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {fake_cli} \"$@\"\n", encoding="utf-8")
-        wrapper.chmod(0o755)
+        if os.name == "nt":
+            wrapper = Path(self.tmp.name) / "fake_claude.cmd"
+            wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{fake_cli}" %*\r\n', encoding="utf-8")
+        else:
+            wrapper = Path(self.tmp.name) / "fake_claude.sh"
+            wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_cli}" "$@"\n', encoding="utf-8")
+            wrapper.chmod(0o755)
 
         lines = []
         self.mgr.run(
