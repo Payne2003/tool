@@ -211,8 +211,12 @@ def environment(which=shutil.which, run=subprocess.run, check_login: bool = True
     add("node", "Node.js", node, _version([node, "--version"], run) if node else "", False, "node", "Cần để cài Codex CLI qua npm.")
     git = which("git")
     add("git", "Git", git, _version([git, "--version"], run) if git else "", False, "git", "Hỗ trợ quản lý thay đổi với Codex.")
-    ffmpeg = which("ffmpeg")
-    add("ffmpeg", "FFmpeg", ffmpeg, _version([ffmpeg, "-version"], run) if ffmpeg else "", False, "ffmpeg", "Tùy chọn: cắt cảnh khi gửi video.")
+    try:
+        from . import video_tools
+        ffmpeg = video_tools.ffmpeg()
+    except Exception:
+        ffmpeg = which("ffmpeg")
+    add("ffmpeg", "FFmpeg", ffmpeg, _version([ffmpeg, "-version"], run) if ffmpeg else "", False, "ffmpeg", "Tích hợp sẵn: tạo video hàng loạt & Auto Edit.")
 
     eng = status(which, run, check_login)["engines"]
     for key, label in (("claude", "Claude Code CLI"), ("codex", "Codex CLI")):

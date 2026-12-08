@@ -92,4 +92,43 @@ description: Phân tích video tham khảo trong input/ hoặc chủ đề mới
 """,
         },
     },
+    "auto-edit": {
+        "name": "Tự Động Edit Theo Video Mẫu",
+        "builtin": True,
+        "command": "Chạy quy trình hanaflow-auto-edit để phân tích video mẫu và dựng video bằng FFmpeg",
+        "description": "Đọc nhịp cắt cảnh & khung hình video mẫu trong edit_blueprint.json, chọn đoạn đẹp từ kho clip thô và tự chạy FFmpeg xuất video thành phẩm.",
+        "agents": {
+            "conductor": {"name": "Master Editor", "role": "Điều phối nhịp dựng", "skill": "hanaflow-auto-edit"},
+            "analyst": {"name": "Style Analyst", "role": "Phân tích video mẫu", "skill": "hanaflow-auto-edit"},
+            "writer": {"name": "FFmpeg Builder", "role": "Cắt ghép & xuất MP4", "skill": "hanaflow-auto-edit"},
+        },
+        "skills": {
+            "hanaflow-auto-edit/SKILL.md": """---
+name: hanaflow-auto-edit
+description: Tự động edit video từ kho clip thô bám sát nhịp cắt cảnh, tiết tấu và bố cục của video mẫu bằng FFmpeg.
+---
+
+# HanaFlow Auto-Edit Workflow (Claude Code / Codex)
+
+Khi được giao dự án tự động edit video theo video mẫu:
+
+1. **Đọc Blueprint & quan sát video mẫu**:
+   - Đọc file `auto-edit/<project>/edit_blueprint.json` để nắm rõ:
+     - Danh sách `shots` (mốc `start`, `end`, `duration` của từng cảnh trong video mẫu).
+     - Tốc độ cắt (`avg_shot_seconds`, `cuts_per_minute`), tỷ lệ khung hình đích (`target_aspect`).
+     - Danh sách `raw_clips` kèm đường dẫn và thời lượng từng clip thô.
+   - Xem ảnh trong `auto-edit/<project>/sample_frames/` để nhận biết phong cách khung hình, bố cục, độ sáng, góc máy của video mẫu.
+
+2. **Lập kế hoạch cắt ghép thông minh**:
+   - Ghép từng shot của video mẫu với đoạn nội dung phù hợp nhất từ `raw_clips` (tránh lặp trùng cùng 1 giây đầu nếu clip dài; ưu tiên chuyển động rõ nét).
+   - Giữ đúng tổng nhịp dựng, tỷ lệ khung hình (`scale + crop + setsar=1, fps=30, format=yuv420p`), cân bằng âm lượng hoặc ghép audio liền mạch.
+   - Áp dụng thêm yêu cầu dựng của người dùng (zoom nhẹ, fade chuyển cảnh, text/nhạc nếu có sẵn).
+
+3. **Chạy FFmpeg & kiểm tra thành phẩm**:
+   - Dùng `ffmpeg` có sẵn trong `PATH` (hoặc biến môi trường `HANAFLOW_FFMPEG`) để cắt từng đoạn, chuẩn hóa và ghép thành 1 file MP4 duy nhất tại `output_rel` (thường là `output/auto-edit/<project>/final_edited.mp4`).
+   - Kiểm tra file MP4 tồn tại, dung lượng > 10KB và đọc được bằng `ffmpeg -i`.
+   - Ghi báo cáo `edit_plan.md` cùng thư mục đầu ra (ghi rõ từng shot lấy từ clip nào, giây nào, và lệnh FFmpeg đã chạy).
+""",
+        },
+    },
 }

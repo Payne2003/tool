@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     if args and args[0] == "--cli":
         import cli
         return cli.main(args[1:])
-    if args and args[0] in ("status", "niches", "workflows", "run", "outputs", "update", "-h", "--help", "--version"):
+    if args and args[0] in ("status", "niches", "workflows", "run", "outputs", "update", "video", "edit", "-h", "--help", "--version"):
         import cli
         return cli.main(args)
 

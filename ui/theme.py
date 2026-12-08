@@ -118,59 +118,57 @@ QToolTip {{
     border-radius: 6px;
 }}
 
-/* ---- Thanh điều hướng ngang trên cùng ---- */
+/* ---- Thanh điều hướng ngang tối giản (không khung hộp thừa) ---- */
 QFrame#topbar {{
     background: {c['surface']};
     border-bottom: 1px solid {c['border']};
 }}
 QLabel#brandTitle {{
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 800;
-    letter-spacing: -0.2px;
+    letter-spacing: -0.3px;
     color: {c['text']};
 }}
 QLabel#brandSub {{
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 700;
     letter-spacing: 1.4px;
     color: {c['muted']};
-}}
-QFrame#navPillWrap {{
-    background: {c['surface2']};
-    border: 1px solid {c['border']};
-    border-radius: 12px;
 }}
 QPushButton#topNav {{
     background: transparent;
     color: {c['muted']};
     border: none;
-    border-radius: 9px;
-    padding: 7px 16px;
+    border-bottom: 2.5px solid transparent;
+    border-radius: 0px;
+    padding: 0px 14px;
+    height: 54px;
     font-size: 13px;
     font-weight: 600;
 }}
 QPushButton#topNav:hover:!checked {{
     color: {c['text']};
-    background: {c['surface']};
+    background: {c['surface2']};
 }}
 QPushButton#topNav:checked {{
-    background: {c['surface']};
+    background: transparent;
     color: {c['accent_fg']};
-    border: 1px solid {c['border']};
+    border-bottom: 2.5px solid {c['accent']};
     font-weight: 700;
 }}
 QToolButton#topIconBtn {{
-    background: {c['surface2']};
+    background: transparent;
     border: 1px solid {c['border']};
-    border-radius: 9px;
-    padding: 6px 10px;
-    color: {c['text']};
+    border-radius: 8px;
+    padding: 5px 10px;
+    color: {c['muted']};
     font-weight: 600;
     font-size: 12px;
 }}
 QToolButton#topIconBtn:hover {{
     border-color: {c['accent_line']};
     background: {c['accent_soft']};
+    color: {c['text']};
 }}
 QToolButton#topIconBtn:checked {{
     background: {c['accent']};

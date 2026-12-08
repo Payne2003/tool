@@ -11,6 +11,8 @@ DEFAULTS = {
     "workspace": "",
     "engine": "auto",
     "presentation_mode": False,
+    "video_output_dir": "",
+    "gemini_api_key": "",
 }
 
 

@@ -111,6 +111,18 @@ class SettingsPage(QWidget):
         wrow.addWidget(make_button("Mở thư mục", lambda: open_folder_os(self.win.workflows.home)))
         wrow.addWidget(make_button("Đổi thư mục", self._pick_workspace))
         wl.addLayout(wrow)
+
+        ksep = QLabel("Google Gemini API Key (tùy chọn — dùng cho chế độ Tạo Video hàng loạt bằng Google Veo 3 API)")
+        ksep.setObjectName("fieldLabel")
+        wl.addWidget(ksep)
+        krow = QHBoxLayout()
+        krow.setSpacing(8)
+        self.veo_key_in = QLineEdit()
+        self.veo_key_in.setEchoMode(QLineEdit.Password)
+        self.veo_key_in.setPlaceholderText("Dán khóa API từ aistudio.google.com/apikey (để trống nếu chỉ dùng FFmpeg Promo)...")
+        krow.addWidget(self.veo_key_in, 1)
+        krow.addWidget(make_button("Lưu API Key", self._save_veo_key, "primary"))
+        wl.addLayout(krow)
         lay.addWidget(ws_card)
 
         # ---- Card 3: Giao diện & Quảng bá ----
@@ -194,6 +206,7 @@ class SettingsPage(QWidget):
 
     def reload(self):
         self.ws_label.setText(str(self.win.workflows.home))
+        self.veo_key_in.setText(str(self.win.settings.get("gemini_api_key", "") or ""))
         m = agent_cli.models(self.win.workflows.home)
         self.claude_model.setText(m.get("claude", ""))
         self.codex_model.setText(m.get("codex", ""))
@@ -284,6 +297,10 @@ class SettingsPage(QWidget):
             self.win.toast("Đã lưu cấu hình model CLI.")
         except ValueError as err:
             self.win.toast(str(err), error=True)
+
+    def _save_veo_key(self):
+        self.win.settings.save({"gemini_api_key": self.veo_key_in.text().strip()})
+        self.win.toast("Đã lưu Google Gemini API Key cho Veo 3.")
 
     def _pick_workspace(self):
         folder = QFileDialog.getExistingDirectory(self, "Chọn thư mục làm việc", str(self.win.workflows.home))

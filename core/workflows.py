@@ -198,6 +198,14 @@ def codex_line(line: str) -> str | None:
 
 def run_env() -> dict[str, str]:
     env = dict(os.environ)
+    try:
+        from . import video_tools
+        ff = video_tools.ffmpeg()
+        env["HANAFLOW_FFMPEG"] = ff
+        folder = str(Path(ff).parent)
+        env["PATH"] = folder + os.pathsep + env.get("PATH", "")
+    except Exception:
+        pass
     env.setdefault("PYTHONIOENCODING", "utf-8")
     return env
 

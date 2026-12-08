@@ -1,18 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec đóng gói HanaFlow Studio (Windows .exe + hanaflow-cli.exe dùng chung _internal)."""
+"""PyInstaller spec đóng gói HanaFlow Studio (Windows .exe + hanaflow-cli.exe + imageio-ffmpeg tích hợp)."""
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_all
 
 ROOT = Path(SPECPATH).resolve().parent
 ICON = ROOT / "packaging" / "hanaflow.ico"
+FF_DATAS, FF_BINS, FF_HIDDEN = collect_all("imageio_ffmpeg")
 DATAS = [
     (str(ROOT / "ui" / "assets" / "logo.png"), "ui/assets"),
-] + collect_data_files("certifi")
+] + collect_data_files("certifi") + FF_DATAS
 
 HIDDEN = [
     "PySide6.QtSvg",
     "certifi",
     "core.agent_cli",
+    "core.auto_edit",
     "core.builtin_workflows",
     "core.paths",
     "core.settings",
@@ -20,23 +22,27 @@ HIDDEN = [
     "core.skill_sync",
     "core.updater",
     "core.version",
+    "core.video_batch",
+    "core.video_tools",
     "core.workflows",
     "ui.app",
     "ui.dialogs",
     "ui.icons",
     "ui.theme",
     "ui.widgets",
-    "ui.pages.showcase",
+    "ui.pages.auto_edit",
+    "ui.pages.batch_video",
     "ui.pages.runner",
-    "ui.pages.workflows",
     "ui.pages.settings",
-]
+    "ui.pages.showcase",
+    "ui.pages.workflows",
+] + FF_HIDDEN
 EXCLUDES = ["selenium", "tkinter", "matplotlib", "numpy", "scipy", "pandas"]
 
 a_gui = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
-    binaries=[],
+    binaries=FF_BINS,
     datas=DATAS,
     hiddenimports=HIDDEN,
     excludes=EXCLUDES,
@@ -45,9 +51,18 @@ a_gui = Analysis(
 a_cli = Analysis(
     [str(ROOT / "cli.py")],
     pathex=[str(ROOT)],
-    binaries=[],
-    datas=collect_data_files("certifi"),
-    hiddenimports=["certifi", "core.agent_cli", "core.showcase", "core.updater", "core.workflows"],
+    binaries=FF_BINS,
+    datas=collect_data_files("certifi") + FF_DATAS,
+    hiddenimports=[
+        "certifi",
+        "core.agent_cli",
+        "core.auto_edit",
+        "core.showcase",
+        "core.updater",
+        "core.video_batch",
+        "core.video_tools",
+        "core.workflows",
+    ] + FF_HIDDEN,
     excludes=EXCLUDES,
     noarchive=False,
 )

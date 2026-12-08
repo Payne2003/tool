@@ -329,6 +329,92 @@ def cmd_update(args, settings: SettingsStore, _showcase: ShowcaseStore, workflow
     return 0
 
 
+def cmd_video(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    from core.video_batch import BatchVideoManager
+    out_dir = Path(settings.get("video_output_dir") or (workflows.home / "output" / "videos"))
+    mgr = BatchVideoManager(
+        data=settings.root,
+        output_dir_getter=lambda: out_dir,
+        api_key_getter=lambda: settings.get("gemini_api_key", ""),
+    )
+    act = args.video_action
+    if act == "list":
+        jobs = mgr.list_jobs()
+        if args.json:
+            print(json.dumps({"summary": mgr.summary(), "jobs": jobs}, ensure_ascii=False, indent=2))
+            return 0
+        s = mgr.summary()
+        print(_bold(f"\n🎬 Hàng đợi Tạo Video ({s['total']} mục · Chờ {s['waiting']} · Xong {s['done']} · Lỗi {s['error']})\n"))
+        for j in jobs:
+            print(f"  [{j['status']:<7}] {j['title']} ({j['engine']}, {j['aspect']}, {j['duration']}s) — {j['detail']}")
+        print()
+        return 0
+    if act == "add":
+        text = Path(args.file).read_text(encoding="utf-8", errors="replace") if args.file else "\n".join(args.prompts or [])
+        added = mgr.enqueue(
+            text,
+            engine=args.engine,
+            aspect=args.aspect,
+            resolution=args.resolution,
+            duration=args.duration,
+            source_media=args.media or "",
+        )
+        print(_ok(f"✓ Đã thêm {len(added)} video vào hàng đợi."))
+        return 0
+    if act == "run":
+        mgr.start()
+        mgr.wait()
+        s = mgr.summary()
+        print(_ok(f"✓ Chạy hàng đợi xong: {s['done']} thành công, {s['error']} lỗi. Thư mục: {out_dir}"))
+        return 0 if s["error"] == 0 else 1
+    if act == "stitch":
+        dest = mgr.stitch_done(destination=args.out or None)
+        print(_ok(f"✓ Đã ghép xong video: {dest}"))
+        return 0
+    return 1
+
+
+def cmd_edit(args, _settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    from core import auto_edit
+    act = args.edit_action
+    if act == "analyze":
+        bp = auto_edit.analyze_sample(args.sample)
+        if args.json:
+            print(json.dumps(bp, ensure_ascii=False, indent=2))
+            return 0
+        s = bp["sample"]
+        print(_bold(f"\n✂ Phân tích Video Mẫu: {s['name']}"))
+        print(f"  Kích thước : {s['width']}×{s['height']} ({bp['aspect']}) · {s['fps']} fps · {s['duration']}s")
+        print(f"  Nhịp cắt   : {bp['shot_count']} cảnh · trung bình {bp['avg_shot_seconds']}s/cảnh ({bp['cuts_per_minute']} cuts/phút)\n")
+        for sh in bp["shots"]:
+            print(f"    Cảnh {sh['index']:02d}: {sh['start']:.2f}s → {sh['end']:.2f}s ({sh['duration']:.2f}s)")
+        print()
+        return 0
+    if act == "run":
+        raw_clips: list[Path] = []
+        for entry in args.clips:
+            p = Path(entry)
+            if p.is_dir():
+                raw_clips += sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm"))
+            elif p.is_file():
+                raw_clips.append(p)
+        manifest = auto_edit.prepare_edit_project(
+            workflows.home,
+            args.sample,
+            raw_clips,
+            target_aspect=args.aspect,
+            instructions=args.note or "",
+        )
+        if args.mode == "ffmpeg":
+            dest = auto_edit.quick_ffmpeg_edit(manifest, resolution=args.resolution)
+            print(_ok(f"✓ Đã dựng xong video theo nhịp mẫu (FFmpeg): {dest}"))
+            return 0
+        auto_edit.run_auto_edit_cli(workflows, manifest, engine=args.engine, on_line=lambda line: print(line, flush=True))
+        code = workflows.wait("auto-edit")
+        return int(code or 0)
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hanaflow",
@@ -411,6 +497,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_out = sub.add_parser("outputs", help="Xem danh sách kết quả đã tạo trong output/")
     p_out.add_argument("--json", action="store_true")
 
+    # video (Tạo video hàng loạt)
+    p_vid = sub.add_parser("video", help="Tạo video hàng loạt (FFmpeg Promo / Google Veo 3 API) & ghép cảnh")
+    vs = p_vid.add_subparsers(dest="video_action", required=True)
+    p_vl = vs.add_parser("list", help="Xem hàng đợi tạo video")
+    p_vl.add_argument("--json", action="store_true")
+    p_va = vs.add_parser("add", help="Thêm hàng loạt prompt vào hàng đợi")
+    p_va.add_argument("prompts", nargs="*", help="Các câu prompt (hoặc dùng --file)")
+    p_va.add_argument("--file", default="", help="Nhập prompt từ file .txt hoặc .json")
+    p_va.add_argument("--engine", default="ffmpeg", choices=["ffmpeg", "veo"])
+    p_va.add_argument("--aspect", default="9:16")
+    p_va.add_argument("--resolution", default="720p")
+    p_va.add_argument("--duration", type=int, default=5)
+    p_va.add_argument("--media", default="", help="Ảnh hoặc video nền (chế độ FFmpeg)")
+    vs.add_parser("run", help="Chạy toàn bộ hàng đợi video đang chờ")
+    p_vst = vs.add_parser("stitch", help="Ghép các video đã xong thành 1 file MP4")
+    p_vst.add_argument("--out", default="", help="Đường dẫn file MP4 đầu ra")
+
+    # edit (Tự động Edit video theo video mẫu)
+    p_ed = sub.add_parser("edit", help="Tự động edit video theo video mẫu (Claude Code / Codex / FFmpeg)")
+    es = p_ed.add_subparsers(dest="edit_action", required=True)
+    p_ea = es.add_parser("analyze", help="Phân tích nhịp cắt cảnh của video mẫu")
+    p_ea.add_argument("sample", help="Đường dẫn file video mẫu")
+    p_ea.add_argument("--json", action="store_true")
+    p_er = es.add_parser("run", help="Chạy tự động edit kho clip theo video mẫu")
+    p_er.add_argument("--sample", required=True, help="Đường dẫn video mẫu")
+    p_er.add_argument("--clips", nargs="+", required=True, help="Danh sách file hoặc thư mục chứa clip thô")
+    p_er.add_argument("--mode", default="ai", choices=["ai", "ffmpeg"], help="ai = Claude/Codex CLI, ffmpeg = dựng nhanh theo nhịp mẫu")
+    p_er.add_argument("--engine", default="auto", choices=["auto", "claude", "codex"])
+    p_er.add_argument("--aspect", default="auto")
+    p_er.add_argument("--resolution", default="1080p")
+    p_er.add_argument("--note", default="", help="Yêu cầu dựng bổ sung")
+
     # update
     p_upd = sub.add_parser("update", help="Kiểm tra hoặc tải bản cập nhật Windows (.exe) mới nhất từ GitHub Releases")
     p_upd.add_argument("--install", action="store_true", help="Tải và chạy bộ cài (hoặc mở trang Releases)")
@@ -444,6 +562,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_run(args, settings, showcase, workflows)
         if args.command == "outputs":
             return cmd_outputs(args, settings, showcase, workflows)
+        if args.command == "video":
+            return cmd_video(args, settings, showcase, workflows)
+        if args.command == "edit":
+            return cmd_edit(args, settings, showcase, workflows)
         if args.command == "update":
             return cmd_update(args, settings, showcase, workflows)
         if args.command == "gui":

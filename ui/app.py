@@ -1,7 +1,8 @@
-"""Cửa sổ chính HanaFlow Studio: thanh điều hướng ngang trên cùng, Sáng/Tối, Trình chiếu & Tự cập nhật."""
+"""Cửa sổ chính HanaFlow Studio: thanh điều hướng ngang tối giản, Quảng bá, Tạo Video hàng loạt, Auto Edit, CLI & Tự cập nhật."""
 import os
 import sys
 import webbrowser
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon
@@ -24,18 +25,23 @@ from core.settings import SettingsStore
 from core.showcase import ShowcaseStore
 from core.updater import Updater
 from core.version import APP_VERSION
+from core.video_batch import BatchVideoManager
 from core.workflows import WorkflowManager
 from . import icons, theme
+from .pages.auto_edit import AutoEditPage
+from .pages.batch_video import BatchVideoPage
 from .pages.runner import RunnerPage
 from .pages.settings import SettingsPage
 from .pages.showcase import ShowcasePage
 from .pages.workflows import WorkflowsPage
-from .widgets import Pill, Toast, make_button, run_async
+from .widgets import Pill, Toast, make_button, run_async, wait_all_tasks
 
 NAV_ITEMS = [
     ("showcase", "Quảng bá", "sparkles"),
+    ("batch", "Tạo Video", "film"),
+    ("auto_edit", "Auto Edit", "scissors"),
     ("runner", "Chạy CLI", "terminal"),
-    ("workflows", "Workflow & Skill", "layers"),
+    ("workflows", "Workflow", "layers"),
     ("settings", "Cài đặt", "settings"),
 ]
 
@@ -48,9 +54,15 @@ class MainWindow(QMainWindow):
         self.workflows = workflows
         self.workflows.ensure_defaults()
 
+        self.batch_video = BatchVideoManager(
+            data=self.settings.root,
+            output_dir_getter=self.video_output_dir,
+            api_key_getter=lambda: self.settings.get("gemini_api_key", ""),
+        )
+
         self.updater = Updater(
             data=self.settings.root,
-            busy=lambda: bool(self.workflows.any_running()),
+            busy=lambda: bool(self.workflows.any_running() or self.batch_video.running),
             exit_app=self._exit_for_update,
         )
 
@@ -61,8 +73,8 @@ class MainWindow(QMainWindow):
         if logo_file.is_file():
             self.setWindowIcon(QIcon(str(logo_file)))
 
-        self.resize(1340, 860)
-        self.setMinimumSize(960, 620)
+        self.resize(1380, 880)
+        self.setMinimumSize(1020, 640)
 
         root = QWidget()
         lay = QVBoxLayout(root)
@@ -70,7 +82,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(0)
         self.setCentralWidget(root)
 
-        # Thanh điều hướng ngang tối giản trên cùng
+        # Thanh điều hướng ngang sạch đẹp, không khung hộp lồng ghép
         lay.addWidget(self._build_topbar())
 
         # Banner tự cập nhật (chỉ hiện khi có bản phát hành mới trên GitHub Releases)
@@ -82,6 +94,8 @@ class MainWindow(QMainWindow):
 
         self.pages = {
             "showcase": ShowcasePage(self),
+            "batch": BatchVideoPage(self),
+            "auto_edit": AutoEditPage(self),
             "runner": RunnerPage(self),
             "workflows": WorkflowsPage(self),
             "settings": SettingsPage(self),
@@ -98,26 +112,29 @@ class MainWindow(QMainWindow):
         self.apply_theme(self.theme_name, save=False)
         self.show_page("showcase")
 
-        # Tự kiểm tra cập nhật nền sau khi mở app (bỏ qua khi chạy test offscreen)
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             QTimer.singleShot(1800, lambda: self.check_updates(silent=True))
+
+    def video_output_dir(self) -> Path:
+        saved = str(self.settings.get("video_output_dir", "") or "").strip()
+        return Path(saved).expanduser().resolve() if saved else (self.workflows.home / "output" / "videos")
 
     def _build_topbar(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("topbar")
-        bar.setFixedHeight(62)
+        bar.setFixedHeight(56)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(24, 0, 24, 0)
-        lay.setSpacing(14)
+        lay.setContentsMargins(24, 0, 20, 0)
+        lay.setSpacing(8)
 
         # Thương hiệu bên trái
         brand_wrap = QWidget()
         brand_wrap.setObjectName("transparentBox")
         bl = QHBoxLayout(brand_wrap)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(10)
+        bl.setContentsMargins(0, 0, 12, 0)
+        bl.setSpacing(9)
         self.brand_logo = QLabel()
-        self.brand_logo.setFixedSize(34, 34)
+        self.brand_logo.setFixedSize(30, 30)
         bl.addWidget(self.brand_logo)
 
         btext = QVBoxLayout()
@@ -131,15 +148,7 @@ class MainWindow(QMainWindow):
         bl.addLayout(btext)
         lay.addWidget(brand_wrap)
 
-        lay.addStretch(1)
-
-        # Cụm tab điều hướng ngang ở giữa
-        pill_wrap = QFrame()
-        pill_wrap.setObjectName("navPillWrap")
-        pl = QHBoxLayout(pill_wrap)
-        pl.setContentsMargins(4, 4, 4, 4)
-        pl.setSpacing(4)
-
+        # Dải tab ngang phẳng tinh gọn (underline active indicator, không hộp viền nặng nề)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -151,12 +160,11 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, k=key: self.show_page(k))
             self.nav_group.addButton(btn)
             self.nav_buttons[key] = btn
-            pl.addWidget(btn)
-        lay.addWidget(pill_wrap)
+            lay.addWidget(btn)
 
         lay.addStretch(1)
 
-        # Trạng thái CLI + Chế độ trình chiếu + Đổi Sáng/Tối bên phải
+        # Trạng thái CLI + Trình chiếu + Đổi Sáng/Tối bên phải
         self.engine_pill = Pill("● CLI sẵn sàng", "muted")
         self.engine_pill.setCursor(Qt.PointingHandCursor)
         self.engine_pill.mousePressEvent = lambda _e: self.show_page("settings")
@@ -267,7 +275,7 @@ class MainWindow(QMainWindow):
         name = brand.get("name") or "HanaFlow"
         self.brand_title.setText(name)
         self.brand_sub.setText((brand.get("subtitle") or "AI NICHE STUDIO & CLI").upper())
-        self.setWindowTitle(f"{name} {APP_VERSION} — Quảng bá ngách & CLI Studio")
+        self.setWindowTitle(f"{name} {APP_VERSION} — Quảng bá ngách, Tạo Video & Auto Edit CLI")
 
     def apply_theme(self, name: str, save: bool = True):
         self.theme_name = "dark" if name == "dark" else "light"
@@ -275,7 +283,7 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(theme.stylesheet(self.theme_name))
-        self.brand_logo.setPixmap(icons.brand_pixmap(c["accent"], 34))
+        self.brand_logo.setPixmap(icons.brand_pixmap(c["accent"], 30))
 
         for key, _title, icon_name in NAV_ITEMS:
             btn = self.nav_buttons[key]
@@ -283,8 +291,8 @@ class MainWindow(QMainWindow):
             btn.setIconSize(icons.qsize(15))
 
         present_fg = c["accent_text"] if self.presentation_mode else c["muted"]
-        self.present_btn.setIcon(icons.icon("monitor", present_fg, size=15))
-        self.theme_btn.setIcon(icons.icon("moon" if self.theme_name == "light" else "sun", c["muted"], size=16))
+        self.present_btn.setIcon(icons.icon("monitor", present_fg, size=14))
+        self.theme_btn.setIcon(icons.icon("moon" if self.theme_name == "light" else "sun", c["muted"], size=15))
 
         if save:
             self.settings.save({"theme": self.theme_name})
@@ -302,7 +310,7 @@ class MainWindow(QMainWindow):
         self.present_btn.blockSignals(False)
         self.settings.save({"presentation_mode": self.presentation_mode})
         c = theme.palette(self.theme_name)
-        self.present_btn.setIcon(icons.icon("monitor", c["accent_text"] if enabled else c["muted"], size=15))
+        self.present_btn.setIcon(icons.icon("monitor", c["accent_text"] if enabled else c["muted"], size=14))
         self.pages["showcase"].reload()
         self.toast("Đã bật chế độ Trình chiếu quảng bá." if enabled else "Đã tắt chế độ Trình chiếu.")
 
@@ -314,6 +322,8 @@ class MainWindow(QMainWindow):
             self.nav_buttons[key].setChecked(True)
         if key == "runner":
             self.pages["runner"].refresh_outputs()
+        elif key == "batch":
+            self.pages["batch"].refresh_queue()
 
     def launch_niche_in_runner(self, niche: dict):
         self.pages["runner"].load_niche(niche)
@@ -345,7 +355,8 @@ class MainWindow(QMainWindow):
         running = self.workflows.any_running()
         if running:
             self.workflows.stop(running)
-        from .widgets import wait_all_tasks
+        if self.batch_video.running:
+            self.batch_video.stop()
         wait_all_tasks(3000)
         super().closeEvent(event)
 

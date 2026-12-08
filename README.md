@@ -8,9 +8,16 @@ Phiên bản tinh gọn được clone từ lõi chạy **Claude Code / Codex CL
   - **Hero Spotlight** nổi bật ngay đầu trang với ảnh banner tự chọn (hoặc đồ họa sản phẩm tự vẽ theo màu nhấn), 3 điểm nổi bật, cam kết/chỉ số và nút **Chạy CLI ngách này** 1 chạm.
   - **Tự tùy chỉnh mọi nội dung ngay trong app**: thêm/sửa/xóa ngách, đổi thương hiệu & thanh thông báo, tải ảnh banner, ghim bất kỳ ngách nào lên Hero chính, gắn sẵn Workflow CLI và Prompt mẫu.
   - **Chế độ Trình chiếu (`Trình chiếu`)**: ẩn toàn bộ nút chỉnh sửa để quay video giới thiệu hoặc demo quảng bá sản phẩm cho khách hàng đẹp và chuyên nghiệp nhất.
+- **Tạo Video Hàng Loạt (`Tạo Video` & `cli.py video`)**:
+  - Nhập 1–200 prompt cùng lúc (dán trực tiếp, nhập `.txt`/`.json` hoặc lấy thẳng từ kết quả CLI).
+  - Hỗ trợ **FFmpeg Promo nhanh** (offline, miễn phí, tích hợp sẵn FFmpeg trong `.exe`) và **Google Veo 3 API** (`Veo 3.1 Fast` / `Quality`).
+  - Ghép toàn bộ cảnh đã xong thành 1 file MP4 hoàn chỉnh và chuyển thẳng sang **Auto Edit**.
+- **Tự Động Edit Video Theo Video Mẫu (`Auto Edit` & `cli.py edit`)**:
+  - Tự đo thông số & dò điểm cắt cảnh của video mẫu thành `edit_blueprint.json` + trích ảnh khung mẫu (`sample_frames/`).
+  - Chạy **workflow `auto-edit` bằng Claude Code hoặc Codex CLI** để AI tự chọn đoạn đẹp từ kho clip thô và chạy FFmpeg dựng thành phẩm, hoặc bấm **Dựng nhanh đúng nhịp (FFmpeg)** ngay lập tức.
 - **Chạy được cả App Desktop lẫn dòng lệnh CLI thuần**:
-  - **App Desktop (PySide6)**: thanh điều hướng ngang gọn 4 mục (`Quảng bá` · `Chạy CLI` · `Workflow & Skill` · `Cài đặt`), chuyển **Sáng / Tối** tức thì.
-  - **Dòng lệnh CLI (`cli.py`)**: chạy thuần bằng thư viện chuẩn Python (không cần cài PySide6), hỗ trợ `--json` và `--dry-run`.
+  - **App Desktop (PySide6)**: thanh điều hướng ngang phẳng hiện đại (`Quảng bá` · `Tạo Video` · `Auto Edit` · `Chạy CLI` · `Workflow` · `Cài đặt`), chuyển **Sáng / Tối** tức thì.
+  - **Dòng lệnh CLI (`cli.py` / `hanaflow-cli.exe`)**: đầy đủ lệnh `status`, `niches`, `video`, `edit`, `workflows`, `run`, `outputs`, `update`.
 - **Tương thích Workflow & Skill với HanaMedia**:
   - Quản lý `workflows/<slug>/skills/<name>/SKILL.md`, nhập kỹ năng từ thư mục hoặc `.zip` có kiểm tra an toàn, đồng bộ có bảo vệ xung đột sang `.claude/skills`, `.agents/skills` và `~/.codex/skills`.
   - Hỗ trợ cả **Claude Code CLI (`claude`)** và **Codex CLI (`codex`)**, đọc stream JSON và dịch nhật ký tiếng Việt trực tiếp.
