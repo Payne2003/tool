@@ -235,7 +235,9 @@ class AsyncTask(QThread):
 _ACTIVE_TASKS: set[AsyncTask] = set()
 
 
-def run_async(fn, on_ok=None, on_err=None):
+def run_async(fn, on_ok=None, on_err=None, *, on_done=None, on_error=None):
+    ok_cb = on_ok or on_done
+    err_cb = on_err or on_error
     task = AsyncTask(fn)
     _ACTIVE_TASKS.add(task)
 
@@ -243,10 +245,10 @@ def run_async(fn, on_ok=None, on_err=None):
         _ACTIVE_TASKS.discard(task)
         task.deleteLater()
 
-    if on_ok:
-        task.succeeded.connect(on_ok)
-    if on_err:
-        task.failed.connect(on_err)
+    if ok_cb:
+        task.succeeded.connect(ok_cb)
+    if err_cb:
+        task.failed.connect(err_cb)
     task.finished.connect(_cleanup)
     task.start()
     return task

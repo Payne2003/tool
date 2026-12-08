@@ -529,19 +529,31 @@ class MuseAccountsPage(QWidget):
 
     def _login(self, acc_id: str):
         self.win.toast("Đang mở Chrome với Proxy riêng của tài khoản… Nhập OTP trên cửa sổ Chrome.")
-        run_async(
-            lambda: self.win.muse_accounts.login_account(acc_id),
-            on_done=lambda acc: (self.refresh(force=True), self.win.toast(f"Đăng nhập Muse thành công: {acc['email']}")),
-            on_error=lambda err: (self.refresh(force=True), self.win.toast(f"Đăng nhập Muse lỗi: {err}", True)),
-        )
+
+        def _ok(acc):
+            self.refresh(force=True)
+            self.win.toast(f"Đăng nhập Muse thành công: {acc['email']}")
+
+        def _err(err):
+            self.refresh(force=True)
+            self.win.toast(f"Đăng nhập Muse lỗi: {err}", True)
+
+        run_async(lambda: self.win.muse_accounts.login_account(acc_id), _ok, _err)
+        QTimer.singleShot(250, lambda: self.refresh(force=True))
 
     def _check_session(self, acc_id: str):
         self.win.toast("Đang kiểm tra phiên Muse qua Proxy riêng…")
-        run_async(
-            lambda: self.win.muse_accounts.check_session(acc_id, headless=True),
-            on_done=lambda res: (self.refresh(force=True), self.win.toast(f"Kết quả kiểm tra phiên: {res['health']}")),
-            on_error=lambda err: (self.refresh(force=True), self.win.toast(f"Kiểm tra phiên lỗi: {err}", True)),
-        )
+
+        def _ok(res):
+            self.refresh(force=True)
+            self.win.toast(f"Kết quả kiểm tra phiên: {res['health']}")
+
+        def _err(err):
+            self.refresh(force=True)
+            self.win.toast(f"Kiểm tra phiên lỗi: {err}", True)
+
+        run_async(lambda: self.win.muse_accounts.check_session(acc_id, headless=True), _ok, _err)
+        QTimer.singleShot(250, lambda: self.refresh(force=True))
 
     def _toggle_enabled(self, acc: dict):
         try:

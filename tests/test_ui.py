@@ -48,10 +48,37 @@ class UiSmokeTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(win.stack.currentWidget(), win.pages[key])
 
-        # Thêm tài khoản Muse kèm Proxy riêng & kiểm tra hiển thị trên trang Muse & Tạo Video
-        win.muse_accounts.add_account("demo1@muse.local", proxy="10.1.2.3:8080:u1:p1", label="US-01")
+        # Thêm tài khoản Muse kèm Proxy riêng & kiểm tra bấm Đăng nhập Chrome + Check phiên + Tạo Video
+        from ui.widgets import wait_all_tasks
+        opened = []
+
+        class _StubBrowser:
+            def __init__(self, **kw):
+                opened.append(kw)
+            def login(self, email, mailbox="", wait_seconds=10):
+                opened[-1]["logged_in"] = email
+            def check_session(self):
+                return "LIVE", "OK"
+            def close(self):
+                pass
+
+        win.muse_accounts._browser_factory = _StubBrowser
+        acc = win.muse_accounts.add_account("demo1@muse.local", proxy="10.1.2.3:8080:u1:p1", label="US-01")
         win.show_page("muse")
         self.app.processEvents()
+        win.pages["muse"]._login(acc["id"])
+        wait_all_tasks(5000)
+        self.app.processEvents()
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0]["logged_in"], "demo1@muse.local")
+        self.assertEqual(opened[0]["proxy_endpoint"], "http://10.1.2.3:8080")
+        self.assertFalse(opened[0]["headless"])
+
+        win.pages["muse"]._check_session(acc["id"])
+        wait_all_tasks(5000)
+        self.app.processEvents()
+        self.assertEqual(len(opened), 2)
+
         win.show_page("batch")
         win.pages["batch"].select_engine("muse")
         self.app.processEvents()

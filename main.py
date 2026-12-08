@@ -16,7 +16,16 @@ def self_check(output_file: str | None = None) -> int:
         import certifi
         if not Path(certifi.where()).is_file():
             raise RuntimeError("Thiếu chứng chỉ certifi")
+        from selenium import webdriver  # noqa: F401
+        from selenium.webdriver.chrome.service import Service  # noqa: F401
+        from selenium.webdriver.common.selenium_manager import SeleniumManager
+        manager = SeleniumManager()._get_binary()
+        if not manager.is_file():
+            raise RuntimeError(f"Thiếu selenium-manager: {manager}")
         import core.agent_cli  # noqa: F401
+        import core.muse_accounts  # noqa: F401
+        import core.muse_chrome  # noqa: F401
+        import core.proxy_bridge  # noqa: F401
         import core.showcase  # noqa: F401
         import core.updater  # noqa: F401
         import core.workflows  # noqa: F401
@@ -41,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     if args and args[0] == "--cli":
         import cli
         return cli.main(args[1:])
-    if args and args[0] in ("status", "niches", "workflows", "run", "outputs", "update", "video", "edit", "film", "-h", "--help", "--version"):
+    if args and args[0] in ("status", "niches", "workflows", "run", "outputs", "update", "video", "muse", "edit", "film", "-h", "--help", "--version"):
         import cli
         return cli.main(args)
 

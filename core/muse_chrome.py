@@ -282,6 +282,7 @@ class MuseBrowser:
         proxy_password: str = "",
         side_chat: bool = False,
     ):
+        import subprocess
         from selenium import webdriver
         from selenium.webdriver.chrome.service import Service
 
@@ -309,6 +310,8 @@ class MuseBrowser:
             options.add_argument(f"--proxy-server={chrome_proxy}")
         options.add_argument("--lang=vi-VN")
         options.add_argument("--window-size=1280,900")
+        if not self.headless:
+            options.add_argument("--window-position=80,50")
         options.add_argument("--disable-background-timer-throttling")
         options.add_argument("--disable-renderer-backgrounding")
         options.add_argument("--disable-backgrounding-occluded-windows")
@@ -330,9 +333,13 @@ class MuseBrowser:
             },
         )
 
+        svc = Service(log_output=subprocess.DEVNULL)
+        if os.name == "nt":
+            svc.creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
         for attempt in range(2):
             try:
-                self.driver = webdriver.Chrome(options=options, service=Service(log_output=os.devnull))
+                self.driver = webdriver.Chrome(options=options, service=svc)
                 self.driver.set_page_load_timeout(60)
                 self.driver.set_script_timeout(30)
                 break
@@ -342,7 +349,7 @@ class MuseBrowser:
                     continue
                 self.close()
                 raise MuseFailure(
-                    f"Không khởi động được Chrome cho tài khoản này. Kiểm tra Chrome đã cài trên máy. Chi tiết: {short_error(error)}"
+                    f"Không khởi động được Chrome cho tài khoản này. Kiểm tra Google Chrome đã cài trên máy. Chi tiết: {short_error(error)}"
                 ) from None
 
     def close(self):
@@ -450,19 +457,27 @@ class MuseBrowser:
                 return "UNKNOWN", "Không nhận diện được trang Muse sau khi tải."
             time.sleep(1)
 
+    def _find_email_input(self):
+        box = self.named("input", {"Số di động hoặc email", "Mobile number or email", "Email", "Email address"})
+        if box:
+            return box
+        for e in self.elements("input[type='email'],input[name*='email' i],input[autocomplete='username']"):
+            try:
+                if e.is_displayed():
+                    return e
+            except Exception:
+                continue
+        return None
+
     def login(self, email: str, mailbox: str = "", wait_seconds: int = 300):
-        """Mở Chrome tới muse.ai, tự điền email (và mở tab hộp thư OTP nếu có) rồi chờ người dùng xác nhận OTP."""
-        self.phase("Mở muse.ai trên Chrome với Proxy riêng của tài khoản…")
-        self.driver.get("https://muse.ai")
+        """Mở Chrome tới muse.ai với Proxy riêng, tự điền email (và mở tab hộp thư OTP nếu có) rồi chờ đăng nhập xong."""
+        self.phase("Đang mở muse.ai trên Chrome với Proxy riêng của tài khoản…")
+        try:
+            self.driver.get("https://muse.ai")
+        except Exception as err:
+            raise MuseFailure(f"Không tải được muse.ai (kiểm tra mạng hoặc Proxy riêng của tài khoản): {short_error(err)}") from None
         main = self.driver.current_window_handle
-        self.wait(
-            lambda: self.composer() or self.named("input", {"Số di động hoặc email", "Mobile number or email", "Email"}),
-            60,
-            "Không nhận diện được trang đăng nhập Muse (kiểm tra lại mạng / Proxy của tài khoản).",
-        )
-        if self.composer():
-            self.phase("Phiên Muse đã đăng nhập sẵn!")
-            return
+
         mailbox_handle = None
         if mailbox:
             try:
@@ -472,31 +487,58 @@ class MuseBrowser:
             except Exception:
                 mailbox_handle = None
             finally:
-                self.driver.switch_to.window(main)
+                try:
+                    self.driver.switch_to.window(main)
+                except Exception:
+                    pass
 
-        email_box = self.named("input", {"Số di động hoặc email", "Mobile number or email", "Email"})
-        if email_box:
-            email_box.clear()
-            email_box.send_keys(email)
-            btn = self.named("button,[role='button']", {"Tiếp tục", "Continue", "Next"})
-            if btn:
-                btn.click()
-        self.phase("Đã điền email — nhập mã OTP trên cửa sổ Chrome để hoàn tất đăng nhập…")
+        # Chờ tối đa 15s để tự điền email nếu hiện form đăng nhập; nếu không vẫn giữ Chrome mở để người dùng thao tác
+        filled_email = False
+        probe_until = time.monotonic() + 15
+        while time.monotonic() < probe_until:
+            if self.session_ready():
+                self.phase("Phiên Muse đã đăng nhập sẵn!")
+                return
+            email_box = self._find_email_input()
+            if email_box:
+                try:
+                    email_box.clear()
+                    email_box.send_keys(email)
+                    btn = self.named("button,[role='button']", {"Tiếp tục", "Continue", "Next"})
+                    if btn:
+                        btn.click()
+                    filled_email = True
+                except Exception:
+                    pass
+                break
+            time.sleep(1)
+
+        if filled_email:
+            self.phase("Đã điền email trên Chrome — nhập mã OTP để hoàn tất đăng nhập…")
+        else:
+            self.phase("Đã mở Chrome — đăng nhập Muse trực tiếp trên cửa sổ Chrome (chờ tối đa 5 phút)…")
+
         until = time.monotonic() + wait_seconds
         while time.monotonic() < until:
-            if self.composer():
+            try:
+                _ = self.driver.window_handles
+            except Exception:
+                raise MuseFailure("Cửa sổ Chrome đã bị đóng trước khi đăng nhập xong.") from None
+            if self.session_ready():
                 if mailbox_handle:
                     try:
                         self.driver.switch_to.window(mailbox_handle)
                         self.driver.close()
                     except Exception:
                         pass
-                    self.driver.switch_to.window(main)
+                    try:
+                        self.driver.switch_to.window(main)
+                    except Exception:
+                        pass
                 self.phase("Đăng nhập Muse thành công!")
                 return
-            self.guard()
             time.sleep(2)
-        raise MuseFailure("Hết thời gian chờ nhập OTP trên Chrome. Bấm Đăng nhập để thử lại.")
+        raise MuseFailure("Hết thời gian chờ đăng nhập trên Chrome (5 phút). Bấm Đăng nhập Chrome để thử lại.")
 
     def turn_count(self) -> int:
         try:
