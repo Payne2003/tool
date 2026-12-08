@@ -1,0 +1,363 @@
+"""Cửa sổ chính HanaFlow Studio: thanh điều hướng ngang trên cùng, Sáng/Tối, Trình chiếu & Tự cập nhật."""
+import os
+import sys
+import webbrowser
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.paths import resource_root
+from core.settings import SettingsStore
+from core.showcase import ShowcaseStore
+from core.updater import Updater
+from core.version import APP_VERSION
+from core.workflows import WorkflowManager
+from . import icons, theme
+from .pages.runner import RunnerPage
+from .pages.settings import SettingsPage
+from .pages.showcase import ShowcasePage
+from .pages.workflows import WorkflowsPage
+from .widgets import Pill, Toast, make_button, run_async
+
+NAV_ITEMS = [
+    ("showcase", "Quảng bá", "sparkles"),
+    ("runner", "Chạy CLI", "terminal"),
+    ("workflows", "Workflow & Skill", "layers"),
+    ("settings", "Cài đặt", "settings"),
+]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, settings: SettingsStore, showcase: ShowcaseStore, workflows: WorkflowManager):
+        super().__init__()
+        self.settings = settings
+        self.showcase = showcase
+        self.workflows = workflows
+        self.workflows.ensure_defaults()
+
+        self.updater = Updater(
+            data=self.settings.root,
+            busy=lambda: bool(self.workflows.any_running()),
+            exit_app=self._exit_for_update,
+        )
+
+        self.theme_name = self.settings.get("theme", "light") or "light"
+        self.presentation_mode = bool(self.settings.get("presentation_mode", False))
+
+        logo_file = resource_root() / "ui" / "assets" / "logo.png"
+        if logo_file.is_file():
+            self.setWindowIcon(QIcon(str(logo_file)))
+
+        self.resize(1340, 860)
+        self.setMinimumSize(960, 620)
+
+        root = QWidget()
+        lay = QVBoxLayout(root)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.setCentralWidget(root)
+
+        # Thanh điều hướng ngang tối giản trên cùng
+        lay.addWidget(self._build_topbar())
+
+        # Banner tự cập nhật (chỉ hiện khi có bản phát hành mới trên GitHub Releases)
+        lay.addWidget(self._build_update_banner())
+
+        # Nội dung chính
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+
+        self.pages = {
+            "showcase": ShowcasePage(self),
+            "runner": RunnerPage(self),
+            "workflows": WorkflowsPage(self),
+            "settings": SettingsPage(self),
+        }
+        for page in self.pages.values():
+            self.stack.addWidget(page)
+
+        self._toast = Toast(root)
+
+        self._update_poll = QTimer(self, interval=700, timeout=self._sync_update_ui)
+        self._update_poll.start()
+
+        self.refresh_brand()
+        self.apply_theme(self.theme_name, save=False)
+        self.show_page("showcase")
+
+        # Tự kiểm tra cập nhật nền sau khi mở app (bỏ qua khi chạy test offscreen)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(1800, lambda: self.check_updates(silent=True))
+
+    def _build_topbar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("topbar")
+        bar.setFixedHeight(62)
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(24, 0, 24, 0)
+        lay.setSpacing(14)
+
+        # Thương hiệu bên trái
+        brand_wrap = QWidget()
+        brand_wrap.setObjectName("transparentBox")
+        bl = QHBoxLayout(brand_wrap)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        self.brand_logo = QLabel()
+        self.brand_logo.setFixedSize(34, 34)
+        bl.addWidget(self.brand_logo)
+
+        btext = QVBoxLayout()
+        btext.setSpacing(0)
+        self.brand_title = QLabel("HanaFlow")
+        self.brand_title.setObjectName("brandTitle")
+        self.brand_sub = QLabel("AI NICHE STUDIO & CLI")
+        self.brand_sub.setObjectName("brandSub")
+        btext.addWidget(self.brand_title)
+        btext.addWidget(self.brand_sub)
+        bl.addLayout(btext)
+        lay.addWidget(brand_wrap)
+
+        lay.addStretch(1)
+
+        # Cụm tab điều hướng ngang ở giữa
+        pill_wrap = QFrame()
+        pill_wrap.setObjectName("navPillWrap")
+        pl = QHBoxLayout(pill_wrap)
+        pl.setContentsMargins(4, 4, 4, 4)
+        pl.setSpacing(4)
+
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        for key, title, _icon_name in NAV_ITEMS:
+            btn = QPushButton(title.replace("&", "&&"))
+            btn.setObjectName("topNav")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, k=key: self.show_page(k))
+            self.nav_group.addButton(btn)
+            self.nav_buttons[key] = btn
+            pl.addWidget(btn)
+        lay.addWidget(pill_wrap)
+
+        lay.addStretch(1)
+
+        # Trạng thái CLI + Chế độ trình chiếu + Đổi Sáng/Tối bên phải
+        self.engine_pill = Pill("● CLI sẵn sàng", "muted")
+        self.engine_pill.setCursor(Qt.PointingHandCursor)
+        self.engine_pill.mousePressEvent = lambda _e: self.show_page("settings")
+        lay.addWidget(self.engine_pill)
+
+        self.present_btn = QToolButton()
+        self.present_btn.setObjectName("topIconBtn")
+        self.present_btn.setText("Trình chiếu")
+        self.present_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.present_btn.setCheckable(True)
+        self.present_btn.setChecked(self.presentation_mode)
+        self.present_btn.setCursor(Qt.PointingHandCursor)
+        self.present_btn.setToolTip("Ẩn các nút chỉnh sửa để quay video / trình chiếu quảng bá sản phẩm đẹp nhất")
+        self.present_btn.toggled.connect(self.toggle_presentation)
+        lay.addWidget(self.present_btn)
+
+        self.theme_btn = QToolButton()
+        self.theme_btn.setObjectName("topIconBtn")
+        self.theme_btn.setCursor(Qt.PointingHandCursor)
+        self.theme_btn.setToolTip("Đổi giao diện Sáng / Tối")
+        self.theme_btn.clicked.connect(self.toggle_theme)
+        lay.addWidget(self.theme_btn)
+
+        return bar
+
+    def _build_update_banner(self) -> QWidget:
+        wrap = QWidget()
+        wrap.setObjectName("transparentBox")
+        wl = QVBoxLayout(wrap)
+        wl.setContentsMargins(24, 10, 24, 0)
+        wl.setSpacing(0)
+
+        bar = QFrame()
+        bar.setObjectName("announceBar")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(14, 8, 14, 8)
+        bl.setSpacing(10)
+        self.update_pill = Pill("CẬP NHẬT", "accent")
+        self.update_label = QLabel("")
+        self.update_label.setWordWrap(True)
+        self.update_btn = make_button("⟳ Cập nhật ngay", self.install_update, "primary")
+        self.update_release_btn = make_button("Xem Releases", lambda: webbrowser.open(self.updater.release_page()), "ghost")
+        bl.addWidget(self.update_pill)
+        bl.addWidget(self.update_label, 1)
+        bl.addWidget(self.update_release_btn)
+        bl.addWidget(self.update_btn)
+        wl.addWidget(bar)
+        wrap.hide()
+        self.update_wrap = wrap
+        return wrap
+
+    def check_updates(self, silent: bool = False):
+        def _done(st: dict):
+            self._sync_update_ui(st)
+            if not silent:
+                if st.get("available"):
+                    self.toast(f"Có bản mới HanaFlow v{st.get('latest')}!")
+                elif st.get("error"):
+                    self.toast(st["error"], error=True)
+                else:
+                    self.toast(f"Bạn đang dùng phiên bản mới nhất (v{APP_VERSION}).")
+
+        run_async(self.updater.check, _done, lambda err: None if silent else self.toast(err, error=True))
+
+    def install_update(self):
+        try:
+            self.updater.start_install()
+            self._sync_update_ui()
+            if self.updater.status().get("supported"):
+                self.toast("Đang tải bộ cài cập nhật từ GitHub…")
+            else:
+                self.toast("Đã mở trang GitHub Releases để tải bản .exe mới nhất.")
+        except ValueError as err:
+            self.toast(str(err), error=True)
+
+    def _sync_update_ui(self, st: dict | None = None):
+        st = st or self.updater.status()
+        phase = st.get("phase")
+        avail = bool(st.get("available"))
+        show = avail or phase in ("downloading", "installing") or (phase == "error" and bool(st.get("error")))
+        self.update_wrap.setVisible(show)
+        if phase == "downloading":
+            pct = int(st.get("progress") or 0)
+            self.update_label.setText(f"Đang tải bản cập nhật v{st.get('latest')} ({pct}%)…")
+            self.update_btn.setEnabled(False)
+        elif phase == "installing":
+            self.update_label.setText(f"Đang cài đặt v{st.get('latest')} — ứng dụng sẽ tự khởi động lại…")
+            self.update_btn.setEnabled(False)
+        elif phase == "error" and st.get("error"):
+            self.update_label.setText(st["error"])
+            self.update_btn.setEnabled(True)
+            self.update_btn.setText("Thử lại")
+        elif avail:
+            self.update_label.setText(
+                f"Có bản phát hành mới HanaFlow v{st.get('latest')} (đang dùng v{st.get('current')})."
+            )
+            self.update_btn.setEnabled(True)
+            self.update_btn.setText("⟳ Cập nhật ngay" if st.get("supported") else "Tải bộ cài .exe")
+
+        if "settings" in self.pages:
+            self.pages["settings"].render_update_status(st)
+
+    def _exit_for_update(self):
+        QTimer.singleShot(0, self.close)
+
+    def refresh_brand(self):
+        brand = self.showcase.brand()
+        name = brand.get("name") or "HanaFlow"
+        self.brand_title.setText(name)
+        self.brand_sub.setText((brand.get("subtitle") or "AI NICHE STUDIO & CLI").upper())
+        self.setWindowTitle(f"{name} {APP_VERSION} — Quảng bá ngách & CLI Studio")
+
+    def apply_theme(self, name: str, save: bool = True):
+        self.theme_name = "dark" if name == "dark" else "light"
+        c = theme.palette(self.theme_name)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(theme.stylesheet(self.theme_name))
+        self.brand_logo.setPixmap(icons.brand_pixmap(c["accent"], 34))
+
+        for key, _title, icon_name in NAV_ITEMS:
+            btn = self.nav_buttons[key]
+            btn.setIcon(icons.icon(icon_name, c["muted"], c["accent_fg"], 15))
+            btn.setIconSize(icons.qsize(15))
+
+        present_fg = c["accent_text"] if self.presentation_mode else c["muted"]
+        self.present_btn.setIcon(icons.icon("monitor", present_fg, size=15))
+        self.theme_btn.setIcon(icons.icon("moon" if self.theme_name == "light" else "sun", c["muted"], size=16))
+
+        if save:
+            self.settings.save({"theme": self.theme_name})
+        self.pages["showcase"].reload()
+
+    def toggle_theme(self):
+        target = "dark" if self.theme_name == "light" else "light"
+        self.apply_theme(target, save=True)
+        self.pages["settings"].reload()
+
+    def toggle_presentation(self, enabled: bool):
+        self.presentation_mode = bool(enabled)
+        self.present_btn.blockSignals(True)
+        self.present_btn.setChecked(self.presentation_mode)
+        self.present_btn.blockSignals(False)
+        self.settings.save({"presentation_mode": self.presentation_mode})
+        c = theme.palette(self.theme_name)
+        self.present_btn.setIcon(icons.icon("monitor", c["accent_text"] if enabled else c["muted"], size=15))
+        self.pages["showcase"].reload()
+        self.toast("Đã bật chế độ Trình chiếu quảng bá." if enabled else "Đã tắt chế độ Trình chiếu.")
+
+    def show_page(self, key: str):
+        if key not in self.pages:
+            return
+        self.stack.setCurrentWidget(self.pages[key])
+        if key in self.nav_buttons:
+            self.nav_buttons[key].setChecked(True)
+        if key == "runner":
+            self.pages["runner"].refresh_outputs()
+
+    def launch_niche_in_runner(self, niche: dict):
+        self.pages["runner"].load_niche(niche)
+        self.show_page("runner")
+
+    def on_showcase_changed(self):
+        self.pages["runner"].reload()
+
+    def on_workflows_changed(self):
+        self.pages["runner"].reload()
+        self.pages["showcase"].reload()
+
+    def update_engine_status(self, env: dict):
+        eng = env.get("engines") or {}
+        ready = []
+        if (eng.get("claude") or {}).get("found"):
+            ready.append("Claude")
+        if (eng.get("codex") or {}).get("found"):
+            ready.append("Codex")
+        if ready:
+            self.engine_pill.set("● CLI: " + " + ".join(ready), "ok")
+        else:
+            self.engine_pill.set("○ Chưa cài CLI", "warn")
+
+    def toast(self, message: str, error: bool = False):
+        self._toast.show_message(message, error=error)
+
+    def closeEvent(self, event):
+        running = self.workflows.any_running()
+        if running:
+            self.workflows.stop(running)
+        super().closeEvent(event)
+
+
+def launch_gui(
+    settings: SettingsStore | None = None,
+    showcase: ShowcaseStore | None = None,
+    workflows: WorkflowManager | None = None,
+) -> int:
+    settings = settings or SettingsStore()
+    showcase = showcase or ShowcaseStore()
+    workflows = workflows or WorkflowManager(settings.workspace)
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    win = MainWindow(settings, showcase, workflows)
+    win.show()
+    return app.exec()

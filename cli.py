@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""HanaFlow CLI — Điều khiển ngách quảng bá, workflow & chạy Claude Code / Codex ngay trên terminal.
+
+Chạy thuần bằng thư viện chuẩn Python (không cần PySide6 khi chỉ dùng dòng lệnh).
+Ví dụ:
+  python cli.py status
+  python cli.py niches list
+  python cli.py run ugc-san-pham --dry-run
+  python cli.py run product-promo --engine claude --topic "Máy ép chậm mini cho gia đình trẻ"
+  python cli.py gui
+"""
+import argparse
+import json
+import shlex
+import sys
+import time
+from pathlib import Path
+
+from core import agent_cli
+from core.settings import SettingsStore
+from core.showcase import ACCENTS, ShowcaseStore
+from core.version import APP_VERSION
+from core.workflows import WorkflowError, WorkflowManager
+
+
+def _color(text: str, code: str) -> str:
+    if not sys.stdout.isatty():
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def _ok(text: str) -> str:
+    return _color(text, "32")
+
+
+def _warn(text: str) -> str:
+    return _color(text, "33")
+
+
+def _err(text: str) -> str:
+    return _color(text, "31")
+
+
+def _bold(text: str) -> str:
+    return _color(text, "1")
+
+
+def _dim(text: str) -> str:
+    return _color(text, "2")
+
+
+def _accent(text: str) -> str:
+    return _color(text, "36")
+
+
+def build_context(data_dir: str | None = None, workspace_dir: str | None = None):
+    root = Path(data_dir).expanduser().resolve() if data_dir else None
+    settings = SettingsStore(root)
+    showcase = ShowcaseStore(root)
+    ws_override = Path(workspace_dir).expanduser().resolve() if workspace_dir else None
+    workflows = WorkflowManager(lambda: ws_override or settings.workspace())
+    return settings, showcase, workflows
+
+
+def cmd_status(args, settings: SettingsStore, showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    env = agent_cli.environment(check_login=not args.fast)
+    payload = {
+        "app": f"{showcase.brand()['name']} {APP_VERSION}",
+        "workspace": str(workflows.home),
+        "data_dir": str(settings.root),
+        "ready": env["ready"],
+        "models": agent_cli.models(workflows.home),
+        "checks": env["checks"],
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    print(_bold(f"\n✦ {payload['app']} — Trạng thái CLI & Môi trường"))
+    print(_dim(f"  Workspace : {payload['workspace']}"))
+    print(_dim(f"  Dữ liệu   : {payload['data_dir']}\n"))
+    for c in env["checks"]:
+        mark = _ok("✓") if c["ok"] else (_err("✕") if c["required"] else _warn("○"))
+        ver = f" ({c['version']})" if c["version"] else ""
+        print(f"  {mark} {c['name']:<18}{ver}  {_dim(c['note'])}")
+    print()
+    if env["ready"]:
+        print(_ok("  Sẵn sàng chạy workflow qua CLI."))
+    else:
+        print(_warn("  Chưa thấy Claude Code hoặc Codex CLI. Chạy tab Cài đặt hoặc cài `claude` / `codex`."))
+    print()
+    return 0
+
+
+def cmd_niches(args, _settings: SettingsStore, showcase: ShowcaseStore, _workflows: WorkflowManager) -> int:
+    action = args.niches_action
+    if action == "list":
+        niches = showcase.list_niches()
+        if args.json:
+            print(json.dumps({"brand": showcase.brand(), "niches": niches}, ensure_ascii=False, indent=2))
+            return 0
+        print(_bold(f"\n✦ Danh sách Ngách Quảng Bá ({len(niches)} ngách)\n"))
+        for n in niches:
+            star = _ok("★ HERO ") if n["featured"] else "  •    "
+            print(f"{star}{_bold(n['name'])}  {_dim('[' + n['id'] + ']')}")
+            print(f"       {_accent(n['badge'])} · {n['category']} · workflow: {n['workflow_slug']}")
+            print(f"       {n['headline']}")
+            if n.get("metric"):
+                print(f"       {_dim('Điểm nhấn: ' + n['metric'])}")
+            print()
+        return 0
+
+    if action == "show":
+        niche = showcase.get_niche(args.id)
+        if not niche:
+            print(_err(f"Không tìm thấy ngách «{args.id}»."), file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(niche, ensure_ascii=False, indent=2))
+            return 0
+        print(_bold(f"\n✦ {niche['name']}") + (f"  {_ok('[HERO CHÍNH]')}" if niche["featured"] else ""))
+        print(f"  ID       : {niche['id']}")
+        print(f"  Nhãn     : {niche['badge']}  |  Danh mục: {niche['category']}  |  Màu: {niche['accent']}")
+        print(f"  Tiêu đề  : {niche['headline']}")
+        print(f"  Mô tả    : {niche['description']}")
+        if niche["highlights"]:
+            print("  Điểm nổi bật:")
+            for h in niche["highlights"]:
+                print(f"    ✓ {h}")
+        print(f"  Workflow : {niche['workflow_slug']}")
+        if niche.get("sample_prompt"):
+            print(f"  Prompt mẫu: {niche['sample_prompt']}")
+        print()
+        return 0
+
+    if action == "add":
+        highlights = [h.strip() for h in (args.highlights or "").split("|") if h.strip()]
+        saved = showcase.save_niche(
+            {
+                "id": args.id or "",
+                "name": args.name,
+                "badge": args.badge,
+                "category": args.category,
+                "headline": args.headline or args.name,
+                "description": args.desc,
+                "highlights": highlights,
+                "metric": args.metric,
+                "cta": args.cta,
+                "accent": args.accent,
+                "workflow_slug": args.workflow,
+                "sample_prompt": args.prompt,
+                "featured": args.featured,
+            }
+        )
+        if args.json:
+            print(json.dumps(saved, ensure_ascii=False, indent=2))
+        else:
+            print(_ok(f"✓ Đã lưu ngách «{saved['name']}» (id: {saved['id']})."))
+        return 0
+
+    if action == "feature":
+        saved = showcase.set_featured(args.id)
+        print(_ok(f"★ Đã đưa «{saved['name']}» lên Hero quảng bá chính."))
+        return 0
+
+    if action == "delete":
+        if not showcase.delete_niche(args.id):
+            print(_err(f"Không tìm thấy ngách «{args.id}»."), file=sys.stderr)
+            return 1
+        print(_ok(f"✓ Đã xóa ngách «{args.id}»."))
+        return 0
+
+    return 1
+
+
+def cmd_workflows(args, _settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    action = args.wf_action
+    if action == "list":
+        items = workflows.list()
+        if args.json:
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            return 0
+        print(_bold(f"\n◈ Danh sách Workflow ({len(items)})\n"))
+        for w in items:
+            tag = _dim("[mặc định]") if w["builtin"] else _accent("[tự tạo]")
+            skills = ", ".join(s["name"] for s in w["skills"]) or "chưa có skill"
+            print(f"  • {_bold(w['name'])}  {_dim('[' + w['slug'] + ']')} {tag}")
+            print(f"    {w['description']}")
+            print(f"    Skills: {skills}\n")
+        return 0
+
+    if action == "create":
+        saved = workflows.save({"name": args.name, "command": args.command or "", "description": args.desc or ""})
+        print(_ok(f"✓ Đã tạo workflow «{saved['name']}» (slug: {saved['slug']})."))
+        return 0
+
+    if action == "sync":
+        slugs = [args.slug] if args.slug else [w["slug"] for w in workflows.list()]
+        for slug in slugs:
+            res = workflows.sync(slug, force=args.force)
+            print(
+                f"  • {slug}: {_ok(str(res['copied']) + ' mới')}, "
+                f"{_dim(str(res['unchanged']) + ' không đổi')}, "
+                f"{_warn(str(res['conflict']) + ' xung đột')}"
+            )
+        return 0
+
+    if action == "import-skill":
+        names = workflows.import_skills(args.slug, args.source, overwrite=args.overwrite)
+        print(_ok(f"✓ Đã nhập kỹ năng vào «{args.slug}»: {', '.join(names)}"))
+        return 0
+
+    return 1
+
+
+def cmd_run(args, settings: SettingsStore, showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    workflows.ensure_defaults()
+    target = args.target
+    niche = showcase.get_niche(target)
+    topic = args.topic or ""
+    if niche:
+        slug = niche["workflow_slug"]
+        if not topic:
+            topic = niche.get("sample_prompt", "")
+        if not args.json:
+            print(_accent(f"✦ Khởi chạy từ ngách quảng bá: «{niche['name']}» → workflow «{slug}»"))
+    else:
+        slug = target
+
+    engine = args.engine or settings.get("engine", "auto") or "auto"
+    if engine == "auto":
+        picked = agent_cli.pick("auto")
+        chosen = picked or ("claude" if args.dry_run else "")
+    else:
+        chosen = engine
+
+    if args.dry_run:
+        engine_for_preview = chosen or "claude"
+        video_name = Path(args.video).stem if args.video else ""
+        cmd_args, prompt_text = workflows.build_command(
+            slug, engine_for_preview, mode=args.mode, topic=topic, video_name=video_name
+        )
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "workflow": slug,
+                        "niche": niche["id"] if niche else None,
+                        "engine": engine_for_preview,
+                        "workspace": str(workflows.home),
+                        "command": cmd_args,
+                        "prompt": prompt_text,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        print(_bold("\n[DRY-RUN] Lệnh CLI sẽ thực thi:"))
+        print("  " + " ".join(shlex.quote(a) for a in cmd_args))
+        print(_bold("\n[DRY-RUN] Prompt gửi qua stdin:"))
+        print(_dim("─" * 60))
+        print(prompt_text)
+        print(_dim("─" * 60))
+        return 0
+
+    if not chosen:
+        print(_err("✕ Máy chưa cài Claude Code (`claude`) hoặc Codex CLI (`codex`)."), file=sys.stderr)
+        print(_dim("  Kiểm tra lại bằng: python cli.py status"), file=sys.stderr)
+        return 2
+
+    def on_line(line: str):
+        print(line, flush=True)
+
+    workflows.run(
+        slug,
+        engine=chosen,
+        mode=args.mode,
+        topic=topic,
+        video_path=args.video,
+        on_line=on_line,
+    )
+    try:
+        code = workflows.wait(slug)
+    except KeyboardInterrupt:
+        print(_warn("\nĐã gửi tín hiệu dừng CLI..."))
+        workflows.stop(slug)
+        return 130
+    return int(code or 0)
+
+
+def cmd_outputs(args, _settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    items = workflows.list_outputs()
+    if args.json:
+        print(json.dumps(items, ensure_ascii=False, indent=2))
+        return 0
+    if not items:
+        print(_dim(f"Chưa có kết quả nào trong {workflows.home / 'output'}."))
+        return 0
+    print(_bold(f"\n📂 Kết quả trong {workflows.home / 'output'}\n"))
+    for it in items:
+        stamp = time.strftime("%d/%m %H:%M", time.localtime(it["updated"]))
+        print(f"  • {_bold(it['project'])}  {_dim(stamp)}")
+        for f in it["files"]:
+            print(f"      - {f['name']} ({f['size']} bytes)")
+    print()
+    return 0
+
+
+def cmd_update(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    from core.updater import Updater
+    upd = Updater(data=settings.root, busy=lambda: bool(workflows.any_running()))
+    st = upd.check()
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+    print(_bold(f"\n✦ Kiểm tra cập nhật HanaFlow (đang dùng v{st['current']})"))
+    print(_dim(f"  Kho phát hành: {upd.release_page()}"))
+    if st.get("error"):
+        print(_warn(f"  {st['error']}\n"))
+        return 0
+    if st.get("available"):
+        print(_ok(f"  ✓ Có bản mới: v{st['latest']}!"))
+        if args.install:
+            upd.start_install()
+            print(_accent("  Đang tiến hành tải / mở trang cài đặt..."))
+    else:
+        print(_ok(f"  ✓ Đang dùng bản mới nhất (GitHub: v{st.get('latest') or st['current']})."))
+    print()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="hanaflow",
+        description="HanaFlow Studio CLI — Quảng bá ngách mới & chạy Workflow qua Claude Code / Codex CLI.",
+    )
+    parser.add_argument("--data-dir", help="Thư mục dữ liệu tùy chỉnh (mặc định data/)")
+    parser.add_argument("--workspace", help="Thư mục làm việc tùy chỉnh (mặc định ~/HanaFlow)")
+    parser.add_argument("--version", action="version", version=f"HanaFlow {APP_VERSION}")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # status
+    p_status = sub.add_parser("status", help="Kiểm tra Claude Code / Codex CLI và môi trường")
+    p_status.add_argument("--json", action="store_true", help="Xuất JSON")
+    p_status.add_argument("--fast", action="store_true", help="Bỏ qua bước kiểm tra trạng thái đăng nhập")
+
+    # niches
+    p_niches = sub.add_parser("niches", help="Quản lý các ngách quảng bá hiển thị trên giao diện chính")
+    ns = p_niches.add_subparsers(dest="niches_action", required=True)
+    p_nl = ns.add_parser("list", help="Liệt kê các ngách quảng bá")
+    p_nl.add_argument("--json", action="store_true")
+
+    p_ns = ns.add_parser("show", help="Xem chi tiết một ngách")
+    p_ns.add_argument("id")
+    p_ns.add_argument("--json", action="store_true")
+
+    p_na = ns.add_parser("add", help="Thêm hoặc cập nhật ngách quảng bá")
+    p_na.add_argument("--id", default="", help="Mã ngách (bỏ trống để tự tạo)")
+    p_na.add_argument("--name", required=True, help="Tên ngách / sản phẩm")
+    p_na.add_argument("--headline", default="", help="Tiêu đề nổi bật")
+    p_na.add_argument("--badge", default="NGÁCH MỚI", help="Nhãn ngắn trên thẻ")
+    p_na.add_argument("--category", default="Sản phẩm", help="Danh mục")
+    p_na.add_argument("--desc", default="", help="Mô tả ngắn")
+    p_na.add_argument("--highlights", default="", help="Các điểm nổi bật, ngăn cách bằng dấu |")
+    p_na.add_argument("--metric", default="", help="Con số / cam kết nổi bật")
+    p_na.add_argument("--cta", default="Chạy CLI ngay", help="Chữ trên nút hành động")
+    p_na.add_argument("--accent", default="emerald", choices=sorted(ACCENTS.keys()))
+    p_na.add_argument("--workflow", default="product-promo", help="Slug workflow gắn kèm")
+    p_na.add_argument("--prompt", default="", help="Prompt mẫu khi chạy thử CLI")
+    p_na.add_argument("--featured", action="store_true", help="Đưa ngay lên Hero chính")
+    p_na.add_argument("--json", action="store_true")
+
+    p_nf = ns.add_parser("feature", help="Ghim ngách lên Hero chính")
+    p_nf.add_argument("id")
+
+    p_nd = ns.add_parser("delete", help="Xóa ngách")
+    p_nd.add_argument("id")
+
+    # workflows
+    p_wf = sub.add_parser("workflows", help="Quản lý Workflow & đồng bộ Skill")
+    ws = p_wf.add_subparsers(dest="wf_action", required=True)
+    p_wl = ws.add_parser("list", help="Liệt kê workflow")
+    p_wl.add_argument("--json", action="store_true")
+
+    p_wc = ws.add_parser("create", help="Tạo workflow mới")
+    p_wc.add_argument("name")
+    p_wc.add_argument("--command", default="")
+    p_wc.add_argument("--desc", default="")
+
+    p_ws = ws.add_parser("sync", help="Đồng bộ skill sang .claude/skills & Codex")
+    p_ws.add_argument("slug", nargs="?", default="")
+    p_ws.add_argument("--force", action="store_true", help="Ghi đè bản xung đột (sao lưu trước)")
+
+    p_wi = ws.add_parser("import-skill", help="Nhập skill từ thư mục hoặc file .zip")
+    p_wi.add_argument("slug")
+    p_wi.add_argument("source")
+    p_wi.add_argument("--overwrite", action="store_true")
+
+    # run
+    p_run = sub.add_parser("run", help="Chạy workflow hoặc chạy trực tiếp một ngách quảng bá qua CLI")
+    p_run.add_argument("target", help="ID ngách quảng bá (vd: ugc-san-pham) hoặc slug workflow (vd: product-promo)")
+    p_run.add_argument("--engine", default="auto", choices=["auto", "claude", "codex"])
+    p_run.add_argument("--mode", default="run", choices=["run", "apply"])
+    p_run.add_argument("--topic", default="", help="Chủ đề / thông tin sản phẩm đầu vào")
+    p_run.add_argument("--video", default="", help="Đường dẫn file video tham khảo (tùy chọn)")
+    p_run.add_argument("--dry-run", action="store_true", help="Chỉ in lệnh và prompt, không thực thi")
+    p_run.add_argument("--json", action="store_true", help="Xuất JSON (dùng kèm --dry-run)")
+
+    # outputs
+    p_out = sub.add_parser("outputs", help="Xem danh sách kết quả đã tạo trong output/")
+    p_out.add_argument("--json", action="store_true")
+
+    # update
+    p_upd = sub.add_parser("update", help="Kiểm tra hoặc tải bản cập nhật Windows (.exe) mới nhất từ GitHub Releases")
+    p_upd.add_argument("--install", action="store_true", help="Tải và chạy bộ cài (hoặc mở trang Releases)")
+    p_upd.add_argument("--json", action="store_true")
+
+    # gui
+    sub.add_parser("gui", help="Mở giao diện Desktop PySide6")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    settings, showcase, workflows = build_context(args.data_dir, args.workspace)
+
+    try:
+        if args.command == "status":
+            return cmd_status(args, settings, showcase, workflows)
+        if args.command == "niches":
+            return cmd_niches(args, settings, showcase, workflows)
+        if args.command == "workflows":
+            return cmd_workflows(args, settings, showcase, workflows)
+        if args.command == "run":
+            return cmd_run(args, settings, showcase, workflows)
+        if args.command == "outputs":
+            return cmd_outputs(args, settings, showcase, workflows)
+        if args.command == "update":
+            return cmd_update(args, settings, showcase, workflows)
+        if args.command == "gui":
+            from ui.app import launch_gui
+            return launch_gui(settings, showcase, workflows)
+    except (WorkflowError, ValueError, OSError) as err:
+        print(_err(f"✕ Lỗi: {err}"), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

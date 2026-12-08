@@ -1,0 +1,72 @@
+# HanaFlow Studio — Công cụ Quảng bá Ngách & Chạy CLI
+
+Phiên bản tinh gọn được clone từ lõi chạy **Claude Code / Codex CLI + Workflow & Skill** của `hanamedia`, thiết kế lại hoàn toàn giao diện theo phong cách tối giản hiện đại (thanh điều hướng ngang trên cùng, hỗ trợ Sáng/Tối), loại bỏ các phần nặng (Proxy, License, Voice, Narration, Selenium...) và đưa **không gian quảng bá sản phẩm / ngách mới** lên ngay màn hình chính.
+
+## Điểm nổi bật
+
+- **Màn hình chính Quảng bá Ngách & Sản phẩm (`Quảng bá`)**:
+  - **Hero Spotlight** nổi bật ngay đầu trang với ảnh banner tự chọn (hoặc đồ họa sản phẩm tự vẽ theo màu nhấn), 3 điểm nổi bật, cam kết/chỉ số và nút **Chạy CLI ngách này** 1 chạm.
+  - **Tự tùy chỉnh mọi nội dung ngay trong app**: thêm/sửa/xóa ngách, đổi thương hiệu & thanh thông báo, tải ảnh banner, ghim bất kỳ ngách nào lên Hero chính, gắn sẵn Workflow CLI và Prompt mẫu.
+  - **Chế độ Trình chiếu (`Trình chiếu`)**: ẩn toàn bộ nút chỉnh sửa để quay video giới thiệu hoặc demo quảng bá sản phẩm cho khách hàng đẹp và chuyên nghiệp nhất.
+- **Chạy được cả App Desktop lẫn dòng lệnh CLI thuần**:
+  - **App Desktop (PySide6)**: thanh điều hướng ngang gọn 4 mục (`Quảng bá` · `Chạy CLI` · `Workflow & Skill` · `Cài đặt`), chuyển **Sáng / Tối** tức thì.
+  - **Dòng lệnh CLI (`cli.py`)**: chạy thuần bằng thư viện chuẩn Python (không cần cài PySide6), hỗ trợ `--json` và `--dry-run`.
+- **Tương thích Workflow & Skill với HanaMedia**:
+  - Quản lý `workflows/<slug>/skills/<name>/SKILL.md`, nhập kỹ năng từ thư mục hoặc `.zip` có kiểm tra an toàn, đồng bộ có bảo vệ xung đột sang `.claude/skills`, `.agents/skills` và `~/.codex/skills`.
+  - Hỗ trợ cả **Claude Code CLI (`claude`)** và **Codex CLI (`codex`)**, đọc stream JSON và dịch nhật ký tiếng Việt trực tiếp.
+
+## Cài đặt nhanh
+
+### Trên Windows (Bộ cài `.exe` & Tự cập nhật)
+1. **Cách nhanh nhất (không cần cài Python)**: vào mục **Releases** (hoặc tab **Actions → Windows app**) của repo `Payne2003/tool` để tải `HanaFlow-Setup-<version>.exe` (cài tự động, tạo shortcut Desktop) hoặc `HanaFlow-Portable-<version>.zip` (gồm cả `HanaFlow.exe` và `hanaflow-cli.exe`).
+2. **Tự cập nhật trong app**: mỗi lần đẩy code lên `main`, GitHub Actions tự build bộ cài `.exe` mới kèm mã SHA-256 và đăng lên **Releases**. App đã cài sẽ tự hiện banner **Có bản cập nhật mới → Cập nhật ngay**, tải và cài đè mà **giữ nguyên toàn bộ dữ liệu & ngách quảng bá** ở `%LOCALAPPDATA%\HanaFlow\data`.
+3. **Chạy hoặc tự đóng gói từ mã nguồn**:
+   - Cài Python 3.11+ (chọn **Add Python to PATH**).
+   - Chạy `CAI_DAT_WINDOWS.cmd` một lần → mở app bằng `CHAY_APP.cmd` hoặc chạy CLI bằng `CHAY_CLI.cmd`.
+   - Tự đóng gói `.exe`: chạy `DONG_GOI_WINDOWS.cmd` → nhận kết quả tại `dist\HanaFlow\HanaFlow.exe`, `dist\HanaFlow\hanaflow-cli.exe` và `dist\HanaFlow-Setup-<version>.exe` (nếu có Inno Setup 6).
+
+### Trên Linux / macOS
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python main.py
+```
+
+## Sử dụng qua dòng lệnh CLI (`cli.py`)
+
+```bash
+# Kiểm tra trạng thái Claude Code / Codex CLI và môi trường
+python cli.py status
+
+# Xem danh sách các ngách quảng bá đang hiển thị trên giao diện chính
+python cli.py niches list
+
+# Thêm một ngách quảng bá mới và đưa thẳng lên Hero chính
+python cli.py niches add \
+  --name "Review Mỹ Phẩm AI" \
+  --headline "Ra kịch bản review 9:16 chốt đơn trong 60 giây" \
+  --highlights "3 Hook giữ chân|Prompt cảnh cận sản phẩm|Chạy 1 lệnh CLI" \
+  --workflow product-promo \
+  --featured
+
+# Xem trước lệnh & prompt sẽ gửi cho CLI (không chạy thật)
+python cli.py run ugc-san-pham --dry-run
+
+# Chạy trực tiếp ngách quảng bá hoặc workflow bằng Claude Code / Codex CLI
+python cli.py run ugc-san-pham --engine auto
+python cli.py run product-promo --engine claude --topic "Bình giữ nhiệt thông minh hiển thị nhiệt độ"
+python cli.py run wildlife --video /duong-dan/video-mau.mp4
+
+# Đồng bộ bộ kỹ năng sang .claude/skills & Codex
+python cli.py workflows sync
+
+# Xem danh sách kết quả đã tạo trong thư mục output/
+python cli.py outputs
+```
+
+## Kiểm thử tự động
+
+```bash
+python -m unittest discover -s tests -v
+```
