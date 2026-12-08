@@ -398,6 +398,10 @@ class BatchVideoPage(QWidget):
             empty.setFlags(Qt.NoItemFlags)
             self.queue_list.addItem(empty)
             return
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QIcon, QPixmap
+
+        self.queue_list.setIconSize(QSize(112, 64))
         for j in reversed(jobs):
             st = STATUS_VN.get(j["status"], j["status"])
             eng = "Veo 3" if j["engine"] == "veo" else "FFmpeg"
@@ -405,6 +409,11 @@ class BatchVideoPage(QWidget):
             line1 = f"[{st}]  {j['title']}  ·  {eng} · {j['aspect']} · {j['duration']}s"
             line2 = f"    {snippet}  —  {j['detail']}"
             item = QListWidgetItem(f"{line1}\n{line2}")
+            thumb = j.get("thumb_path") or ""
+            if thumb and Path(thumb).is_file():
+                pm = QPixmap(thumb)
+                if not pm.isNull():
+                    item.setIcon(QIcon(pm.scaled(112, 64, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)))
             item.setData(Qt.UserRole, j["id"])
             item.setData(Qt.UserRole + 1, j.get("output_path", ""))
             self.queue_list.addItem(item)

@@ -187,13 +187,31 @@ QFrame#heroCard {{
     border: 1px solid {c['border']};
     border-radius: 20px;
 }}
-QFrame#card, QFrame#nicheCard, QFrame#panel {{
+QFrame#card, QFrame#nicheCard, QFrame#panel, QFrame#sceneCard {{
     background: {c['surface']};
     border: 1px solid {c['border']};
     border-radius: 16px;
 }}
-QFrame#nicheCard:hover {{
+QFrame#nicheCard:hover, QFrame#sceneCard:hover {{
     border-color: {c['accent_line']};
+}}
+QFrame#projectCard {{
+    background: {c['surface2']};
+    border: 1px solid {c['border']};
+    border-radius: 12px;
+}}
+QFrame#projectCard[active="true"] {{
+    background: {c['accent_soft']};
+    border: 1.5px solid {c['accent']};
+}}
+QFrame#promptWell {{
+    background: {c['bg']};
+    border: 1px solid {c['border']};
+    border-radius: 9px;
+}}
+QFrame#statusBar {{
+    background: {c['surface']};
+    border-top: 1px solid {c['border']};
 }}
 QFrame#subCard {{
     background: {c['surface2']};

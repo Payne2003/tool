@@ -131,4 +131,59 @@ Khi được giao dự án tự động edit video theo video mẫu:
 """,
         },
     },
+    "film-studio": {
+        "name": "Xưởng Làm Phim AI (Multi-Agent)",
+        "builtin": True,
+        "command": "Chạy quy trình hanaflow-film-studio (Biên kịch → Khóa Nhân vật → Storyboard → Prompt Ảnh & Video)",
+        "description": "Quy trình Xưởng làm phim AI học hỏi từ drama-skills (5.5k★ MIT) & MoneyPrinterTurbo (148k★): 1 ý tưởng → kịch bản phân cảnh, khóa ngoại hình nhân vật, prompt ảnh & video motion JSON.",
+        "agents": {
+            "conductor": {"name": "Showrunner AI", "role": "Điều phối Xưởng Phim", "skill": "hanaflow-film-studio"},
+            "analyst": {"name": "Character Lock Designer", "role": "Biên kịch & Khóa nhân vật", "skill": "hanaflow-film-studio"},
+            "writer": {"name": "Storyboard Director", "role": "Viết Prompt Ảnh & Video", "skill": "hanaflow-film-studio"},
+        },
+        "skills": {
+            "hanaflow-film-studio/SKILL.md": """---
+name: hanaflow-film-studio
+description: Xưởng làm phim AI đa tác tử cho Claude Code / Codex: từ ý tưởng hoặc kịch bản tạo trọn bộ nhân vật khóa liên tục (Visual Lock), phân cảnh Storyboard, lời dẫn tiếng Việt, prompt ảnh và prompt chuyển động video chuẩn JSON.
+---
+
+# HanaFlow AI Film Studio (Multi-Agent Pipeline)
+
+Lấy cảm hứng từ các xưởng làm phim mã nguồn mở hàng đầu GitHub (`zenstory-ai/drama-skills` MIT, `MoneyPrinterTurbo`, `Toonflow`):
+
+## Giai đoạn 1 — Kịch bản & Nhịp kể chuyện (`script.md`)
+- Chia câu chuyện / ý tưởng quảng bá thành số cảnh mục tiêu (mặc định 6–12 cảnh, mỗi cảnh 5–7 giây).
+- Mỗi cảnh có lời dẫn tiếng Việt ngắn gọn, tự nhiên, giàu cảm xúc hoặc đánh trúng nỗi đau/giải pháp sản phẩm.
+
+## Giai đoạn 2 — Khóa ngoại hình nhân vật & bối cảnh (`visual_lock.md`)
+- Mọi nhân vật xuất hiện lặp lại PHẢI có cụm mô tả ngoại hình cố định (Visual Lock) bằng tiếng Anh: khuôn mặt, kiểu tóc, trang phục, màu sắc chủ đạo, phong cách hình ảnh thống nhất.
+- Dán nguyên cụm Visual Lock đó vào mọi cảnh nhân vật xuất hiện để không bị đổi mặt/đổi áo giữa các cảnh.
+
+## Giai đoạn 3 — Storyboard chi tiết (`film_storyboard.json`)
+Xuất file JSON chuẩn tại `output/film-studio/<project>/film_storyboard.json` theo cấu trúc:
+```json
+{
+  "title": "Tên bộ phim / dự án",
+  "style": "Phong cách hình ảnh",
+  "aspect": "16:9 hoặc 9:16",
+  "characters": [
+    {"name": "Tên nhân vật", "visual_lock": "English consistent character description"}
+  ],
+  "scenes": [
+    {
+      "index": 1,
+      "duration": 6.0,
+      "character": "Tên nhân vật - vai trò",
+      "narration_vi": "Lời dẫn tiếng Việt của cảnh 1",
+      "image_prompt": "English still-frame keyframe prompt with full visual lock, shot size, lighting",
+      "video_prompt": "English motion prompt describing natural subject movement and camera motion"
+    }
+  ]
+}
+```
+- Cập nhật tiến độ vào `output/_status/film-studio.json`.
+- Không hỏi lại giữa chừng; hoàn tất trọn vẹn cả `script.md`, `visual_lock.md` và `film_storyboard.json`.
+""",
+        },
+    },
 }

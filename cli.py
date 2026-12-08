@@ -415,6 +415,68 @@ def cmd_edit(args, _settings: SettingsStore, _showcase: ShowcaseStore, workflows
     return 1
 
 
+def cmd_film(args, settings: SettingsStore, _showcase: ShowcaseStore, workflows: WorkflowManager) -> int:
+    from core.film_studio import FilmStudioStore, GITHUB_FILM_STUDIOS
+    store = FilmStudioStore(
+        data=settings.root,
+        output_dir_getter=lambda: workflows.home / "output" / "films",
+        api_key_getter=lambda: settings.get("gemini_api_key", ""),
+    )
+    act = args.film_action
+    if act == "studios":
+        if args.json:
+            print(json.dumps(GITHUB_FILM_STUDIOS, ensure_ascii=False, indent=2))
+            return 0
+        print(_bold("\n★ Top Xưởng Làm Phim AI Nhiều Sao Nhất GitHub Theo Từng Ngôn Ngữ\n"))
+        for s in GITHUB_FILM_STUDIOS:
+            print(f"  • {_bold(s['repo'])}  {_ok(s['stars'])}  {_accent('[' + s['language'] + ']')}")
+            print(f"    {s['role']}")
+            if s["cli_install"]:
+                print(f"    {_dim('Cài nhanh CLI: ' + s['cli_install'])}")
+            print()
+        return 0
+    if act == "list":
+        projects = store.list_projects()
+        if args.json:
+            print(json.dumps(projects, ensure_ascii=False, indent=2))
+            return 0
+        print(_bold(f"\n🎬 Danh sách Dự Án Xưởng Phim ({len(projects)})\n"))
+        for p in projects:
+            st = store.project_stats(p)
+            print(f"  • {_bold(p['title'])}  {_dim('[' + p['id'] + ']')}")
+            print(f"    {st['count']} cảnh · {st['duration_text']} · {st['clips']}/{st['count']} clip · {p.get('aspect')}\n")
+        return 0
+    if act == "import-srt":
+        proj = store.create_from_srt(args.file, title=args.title or "", aspect=args.aspect)
+        print(_ok(f"✓ Đã nhập SRT thành dự án «{proj['title']}» ({len(proj['scenes'])} cảnh, id: {proj['id']})."))
+        return 0
+    if act == "create":
+        if args.draft:
+            proj = store.create_draft_project(args.title or args.topic[:55], args.topic, args.scenes, args.aspect)
+            print(_ok(f"✓ Đã tạo bản nháp «{proj['title']}» ({len(proj['scenes'])} cảnh, id: {proj['id']})."))
+            return 0
+        store.launch_cli_film_agents(
+            workflows,
+            args.title or args.topic[:55],
+            args.topic,
+            num_scenes=args.scenes,
+            aspect=args.aspect,
+            engine=args.engine,
+            on_line=lambda line: print(line, flush=True),
+        )
+        return int(workflows.wait("film-studio") or 0)
+    if act == "render":
+        store.render_project_clips(args.project_id, resolution=args.resolution)
+        store.wait_render()
+        print(_ok(f"✓ {store.last_message}"))
+        return 0
+    if act == "stitch":
+        dest = store.stitch_project(args.project_id)
+        print(_ok(f"✓ Đã ghép phim hoàn chỉnh: {dest}"))
+        return 0
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hanaflow",
@@ -529,6 +591,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_er.add_argument("--resolution", default="1080p")
     p_er.add_argument("--note", default="", help="Yêu cầu dựng bổ sung")
 
+    # film (Xưởng Làm Phim AI)
+    p_flm = sub.add_parser("film", help="Xưởng Làm Phim AI: danh sách dự án, nhập SRT, tạo phim bằng AI Agent, render & ghép phim")
+    fs = p_flm.add_subparsers(dest="film_action", required=True)
+    p_fl = fs.add_parser("list", help="Liệt kê các dự án phim")
+    p_fl.add_argument("--json", action="store_true")
+    p_fst = fs.add_parser("studios", help="Xem top Xưởng Làm Phim AI nhiều sao nhất GitHub theo ngôn ngữ")
+    p_fst.add_argument("--json", action="store_true")
+    p_fsrt = fs.add_parser("import-srt", help="Nhập file phụ đề .srt thành Storyboard phim")
+    p_fsrt.add_argument("file", help="Đường dẫn file .srt")
+    p_fsrt.add_argument("--title", default="")
+    p_fsrt.add_argument("--aspect", default="16:9")
+    p_fcr = fs.add_parser("create", help="Tạo dự án phim mới bằng AI Agent CLI (hoặc --draft)")
+    p_fcr.add_argument("--topic", required=True, help="Ý tưởng / câu chuyện / sản phẩm")
+    p_fcr.add_argument("--title", default="")
+    p_fcr.add_argument("--scenes", type=int, default=6)
+    p_fcr.add_argument("--aspect", default="16:9")
+    p_fcr.add_argument("--engine", default="auto", choices=["auto", "claude", "codex"])
+    p_fcr.add_argument("--draft", action="store_true", help="Tạo bản nháp nhanh offline")
+    p_frn = fs.add_parser("render", help="Tạo clip MP4 hàng loạt cho các cảnh trong dự án")
+    p_frn.add_argument("project_id")
+    p_frn.add_argument("--resolution", default="720p")
+    p_fmg = fs.add_parser("stitch", help="Ghép các clip của dự án thành 1 phim hoàn chỉnh")
+    p_fmg.add_argument("project_id")
+
     # update
     p_upd = sub.add_parser("update", help="Kiểm tra hoặc tải bản cập nhật Windows (.exe) mới nhất từ GitHub Releases")
     p_upd.add_argument("--install", action="store_true", help="Tải và chạy bộ cài (hoặc mở trang Releases)")
@@ -566,6 +652,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_video(args, settings, showcase, workflows)
         if args.command == "edit":
             return cmd_edit(args, settings, showcase, workflows)
+        if args.command == "film":
+            return cmd_film(args, settings, showcase, workflows)
         if args.command == "update":
             return cmd_update(args, settings, showcase, workflows)
         if args.command == "gui":

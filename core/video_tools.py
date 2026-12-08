@@ -192,6 +192,37 @@ def extract_sample_frames(video_path: str | Path, shots: list[dict], out_dir: Pa
     return saved
 
 
+def extract_thumbnail(video_path: str | Path, dest_jpg: str | Path, at_second: float = 0.5) -> Path | None:
+    """Trích 1 khung hình đại diện JPG sắc nét từ file video MP4 để hiển thị thẻ xem trước trên giao diện."""
+    src = Path(video_path)
+    dst = Path(dest_jpg)
+    if not src.is_file():
+        return None
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.is_file() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size > 500:
+        return dst
+    res = run_ffmpeg(
+        [
+            ffmpeg(), "-hide_banner", "-y",
+            "-ss", f"{max(0.0, float(at_second)):.2f}",
+            "-i", str(src),
+            "-frames:v", "1",
+            "-vf", "scale=480:-2:flags=lanczos",
+            "-q:v", "3",
+            str(dst),
+        ],
+        timeout=30,
+    )
+    if res.returncode == 0 and dst.is_file() and dst.stat().st_size > 200:
+        return dst
+    # Thử lại ở giây 0 nếu video ngắn hơn at_second
+    res2 = run_ffmpeg(
+        [ffmpeg(), "-hide_banner", "-y", "-i", str(src), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(dst)],
+        timeout=30,
+    )
+    return dst if (res2.returncode == 0 and dst.is_file() and dst.stat().st_size > 200) else None
+
+
 def render_promo_clip(
     prompt: str,
     destination: str | Path,
@@ -263,12 +294,12 @@ def render_promo_clip(
                 "C:/Windows/Fonts/arialbd.ttf",
             ):
                 if Path(font_candidate).is_file():
-                    font = ImageFont.truetype(font_candidate, size=max(24, int(w * 0.044)))
+                    font = ImageFont.truetype(font_candidate, size=max(22, int(w * (0.042 if h >= w else 0.032))))
                     break
 
             words = str(prompt or "HanaFlow Video").strip().split()
             lines, cur = [], []
-            max_chars = 24 if h >= w else 44
+            max_chars = 22 if h >= w else 36
             for word in words:
                 if sum(len(x) for x in cur) + len(cur) + len(word) > max_chars and cur:
                     lines.append(" ".join(cur))

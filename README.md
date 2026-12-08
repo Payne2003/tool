@@ -8,6 +8,10 @@ Phiên bản tinh gọn được clone từ lõi chạy **Claude Code / Codex CL
   - **Hero Spotlight** nổi bật ngay đầu trang với ảnh banner tự chọn (hoặc đồ họa sản phẩm tự vẽ theo màu nhấn), 3 điểm nổi bật, cam kết/chỉ số và nút **Chạy CLI ngách này** 1 chạm.
   - **Tự tùy chỉnh mọi nội dung ngay trong app**: thêm/sửa/xóa ngách, đổi thương hiệu & thanh thông báo, tải ảnh banner, ghim bất kỳ ngách nào lên Hero chính, gắn sẵn Workflow CLI và Prompt mẫu.
   - **Chế độ Trình chiếu (`Trình chiếu`)**: ẩn toàn bộ nút chỉnh sửa để quay video giới thiệu hoặc demo quảng bá sản phẩm cho khách hàng đẹp và chuyên nghiệp nhất.
+- **Xưởng Làm Phim AI (`Xưởng Phim` & `cli.py film`)**:
+  - Giao diện danh sách dự án bên trái + lưới **Storyboard 3 cột trực quan** hiển thị ảnh khung hình thật trích từ video MP4, mốc thời gian `0:00.0 · 5.5s`, nhãn khóa nhân vật, lời dẫn tiếng Việt, hộp **Image Prompt** và **Video Motion Prompt**.
+  - Kiến trúc Multi-Agent (`film-studio` workflow) kết hợp tinh hoa từ các xưởng làm phim mã nguồn mở nhiều sao nhất GitHub theo ngôn ngữ: `harry0703/MoneyPrinterTurbo` (Python · 148k★), `HBAI-Ltd/Toonflow-app` (TypeScript · 23.9k★), `nexu-io/openmotion` (19.1k★), `chatfire-AI/huobao-drama` (18.3k★), `zenstory-ai/drama-skills` (CLI Skills MIT · 5.5k★) và `xuanyustudio/LocalMiniDrama` (JS · 2.6k★).
+  - Hỗ trợ **Nhập file SRT / JSON**, **Tạo phim bằng Claude Code / Codex CLI**, **Tạo clip hàng loạt**, **Ghép thành phim** và cài nhanh gói `drama-skills` ngay trong nút **★ Kho GitHub**.
 - **Tạo Video Hàng Loạt (`Tạo Video` & `cli.py video`)**:
   - Nhập 1–200 prompt cùng lúc (dán trực tiếp, nhập `.txt`/`.json` hoặc lấy thẳng từ kết quả CLI).
   - Hỗ trợ **FFmpeg Promo nhanh** (offline, miễn phí, tích hợp sẵn FFmpeg trong `.exe`) và **Google Veo 3 API** (`Veo 3.1 Fast` / `Quality`).

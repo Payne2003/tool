@@ -307,7 +307,14 @@ class BatchVideoManager:
                             resolution=job["resolution"],
                             source_media=job.get("source_media") or None,
                         )
-                    self._update_job(job["id"], status="done", detail="Hoàn tất", output_path=str(dest))
+                    thumb = video_tools.extract_thumbnail(dest, self.root / "thumbs" / f"batch_{job['id']}.jpg", at_second=0.5)
+                    self._update_job(
+                        job["id"],
+                        status="done",
+                        detail="Hoàn tất",
+                        output_path=str(dest),
+                        thumb_path=str(thumb) if thumb else "",
+                    )
                 except Exception as err:
                     self._update_job(job["id"], status="error", detail=str(err)[:260])
         finally:

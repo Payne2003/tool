@@ -42,8 +42,8 @@ class UiSmokeTests(unittest.TestCase):
         win.show()
         self.app.processEvents()
 
-        # Kiểm tra chuyển đủ 6 tab điều hướng ngang
-        for key in ("showcase", "batch", "auto_edit", "runner", "workflows", "settings"):
+        # Kiểm tra chuyển đủ 7 tab điều hướng ngang
+        for key in ("showcase", "film_studio", "batch", "auto_edit", "runner", "workflows", "settings"):
             win.show_page(key)
             self.app.processEvents()
             self.assertEqual(win.stack.currentWidget(), win.pages[key])
